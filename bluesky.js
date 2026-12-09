@@ -56,7 +56,41 @@ function describeEmbed(embed) {
   return out;
 }
 
+// 画像を agent-board\images に保存する（Web画面の表示用・AIが開く用）
+const IMAGE_EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
+
+async function saveImages(imagesDir, uri, images) {
+  if (!images || !images.length) return images;
+  fs.mkdirSync(imagesDir, { recursive: true });
+  const rkey = String(uri || '').split('/').pop().replace(/[^A-Za-z0-9_-]/g, '') || crypto.randomUUID();
+  const out = [];
+  for (let i = 0; i < images.length; i++) {
+    const img = Object.assign({}, images[i]);
+    if (!img.local) {
+      const src = img.full || img.thumb;
+      try {
+        if (!/^https:\/\//.test(src || '')) throw new Error('bad url');
+        const res = await fetch(src);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+        const name = `${rkey}-${i + 1}${IMAGE_EXT[type] || '.jpg'}`;
+        fs.writeFileSync(path.join(imagesDir, name), Buffer.from(await res.arrayBuffer()));
+        img.local = name;
+        img.path = path.join(imagesDir, name);
+      } catch { /* 保存できなくても転記は続ける（次回の起動時に再挑戦） */ }
+    }
+    out.push(img);
+  }
+  return out;
+}
+
+// 本文の「[画像n枚]」の下に、保存した画像の場所を書き添える
+function imageLines(images) {
+  return (images || []).filter(i => i.path).map(i => `画像: ${i.path}`);
+}
+
 function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
+  const imagesDir = path.join(boardDir, 'images');
   const cfgFile = path.join(boardDir, 'bluesky.json');
   const stateFile = path.join(boardDir, 'bluesky-state.json');
   if (!fs.existsSync(cfgFile)) fs.writeFileSync(cfgFile, JSON.stringify(DEFAULTS, null, 2), 'utf8');
@@ -104,6 +138,42 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
     service.cache.clear(cfg.room);
   }
 
+  // 以前に転記した投稿の画像も保存し、本文に場所を書き添える
+  async function backfillImages() {
+    const rel = `rooms/${cfg.room}/messages.jsonl`;
+    const file = path.join(service.storage.dataDir, 'rooms', cfg.room, 'messages.jsonl');
+    if (!fs.existsSync(file)) return;
+    const todo = new Map(); // id -> 保存後の images
+    for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
+      let m; try { m = JSON.parse(l); } catch { continue; }
+      const md = m.metadata;
+      if (!md || md.source !== 'bluesky' || !(md.images || []).some(i => !i.local)) continue;
+      const saved = await saveImages(imagesDir, md.uri, md.images);
+      if (saved.some(i => i.local)) todo.set(m.id, saved);
+    }
+    if (!todo.size) return;
+    await service.lockService.withLock(rel, async () => {
+      const lines = fs.readFileSync(file, 'utf8').split('\n').filter(l => l.trim());
+      const out = lines.map(l => {
+        let m; try { m = JSON.parse(l); } catch { return l; }
+        if (!todo.has(m.id)) return l;
+        m.metadata.images = todo.get(m.id);
+        const add = imageLines(m.metadata.images).filter(x => !m.message.includes(x));
+        if (add.length) {
+          const marker = /\[画像\d+枚\]/;
+          m.message = marker.test(m.message)
+            ? m.message.replace(marker, s => [s, ...add].join('\n'))
+            : [m.message, ...add].join('\n');
+        }
+        return JSON.stringify(m);
+      });
+      fs.writeFileSync(file + '.tmp', out.join('\n') + '\n', 'utf8');
+      fs.renameSync(file + '.tmp', file);
+    });
+    service.cache.clear(cfg.room);
+    log(`Bluesky転記: 以前の${todo.size}件の画像を保存しました`);
+  }
+
   async function ensureRoom() {
     if (!(await rooms.roomExists(cfg.room))) await rooms.createRoom(cfg.room, `Bluesky @${cfg.actor} の投稿の転記`);
     if (!(await rooms.isUserInRoom(cfg.room, cfg.agentName))) {
@@ -128,11 +198,12 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
         const p = it.post;
         const rec = p.record || {};
         const emb = describeEmbed(p.embed);
+        emb.images = await saveImages(imagesDir, p.uri, emb.images);
         const head = it.reason ? `🔁 @${p.author.handle} の投稿をリポスト` : (rec.reply ? '↪ 返信' : '');
         const lines = [];
         if (head) lines.push(head);
         lines.push(rec.text || '');
-        if (emb.images.length) lines.push(`[画像${emb.images.length}枚]`);
+        if (emb.images.length) lines.push(`[画像${emb.images.length}枚]`, ...imageLines(emb.images));
         lines.push(...emb.notes);
         lines.push(`（投稿 ${fmtDate(rec.createdAt || p.indexedAt)}）`);
         const message = lines.filter(Boolean).join('\n').slice(0, 1000);
@@ -172,7 +243,9 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
   }
 
   log(`Bluesky転記: @${cfg.actor} → #${cfg.room}（${cfg.intervalMinutes}分ごと）`);
-  normalizeExisting().catch(e => log('Bluesky転記: 時刻の整理に失敗 ' + e.message)).then(check);
+  normalizeExisting().catch(e => log('Bluesky転記: 時刻の整理に失敗 ' + e.message))
+    .then(() => backfillImages().catch(e => log('Bluesky転記: 画像の保存に失敗 ' + e.message)))
+    .then(check);
   setInterval(check, Math.max(1, cfg.intervalMinutes) * 60 * 1000);
   return { status, check };
 }

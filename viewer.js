@@ -24,7 +24,14 @@ function listRooms() {
   const data = readJson(path.join(DATA_DIR, 'rooms.json'), { rooms: {} });
   return Object.entries(data.rooms || {}).map(([name, r]) => {
     const presence = readJson(path.join(DATA_DIR, 'rooms', name, 'presence.json'), { users: {} });
-    const users = Object.keys(presence.users || {});
+    // オンラインの人だけ。大文字・小文字違いの同じ名前（Claude と claude など）は1つにまとめる
+    const seenNames = new Set();
+    const users = Object.entries(presence.users || {})
+      .filter(([, u]) => !u || u.status !== 'offline')
+      .map(([n]) => n)
+      .sort((a, b) => (a === a.toLowerCase() ? 0 : 1) - (b === b.toLowerCase() ? 0 : 1))
+      .filter(n => { const k = n.toLowerCase(); if (seenNames.has(k)) return false; seenNames.add(k); return true; })
+      .sort((a, b) => a.localeCompare(b));
     let count = 0, last = '';
     try {
       const lines = fs.readFileSync(path.join(DATA_DIR, 'rooms', name, 'messages.jsonl'), 'utf8').split('\n').filter(Boolean);
@@ -83,6 +90,16 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8'));
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/images/')) {
+      const name = decodeURIComponent(url.pathname.slice('/images/'.length));
+      const types = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
+      const type = types[path.extname(name).toLowerCase()];
+      if (!/^[A-Za-z0-9_-]+\.[a-z]+$/.test(name) || !type) return send(res, 400, { error: 'bad name' });
+      let data;
+      try { data = fs.readFileSync(path.join(__dirname, 'images', name)); } catch { return send(res, 404, { error: 'not found' }); }
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'max-age=86400' });
+      return res.end(data);
     }
     if (req.method === 'GET' && url.pathname === '/api/rooms') {
       return send(res, 200, { me: ME, rooms: listRooms() });

@@ -29,6 +29,10 @@
   header { padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
   header .t { font-weight: 600; }
   header .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  header { display: flex; align-items: flex-start; gap: 12px; }
+  header .head { flex: 1; min-width: 0; }
+  header label { font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+  .msg.system { padding: 4px 14px; font-size: 12px; color: var(--muted); background: transparent; border-style: dashed; }
   #msgs { flex: 1; overflow-y: auto; padding: 16px 20px; }
   .msg { max-width: 760px; margin: 0 0 14px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
   .msg.mine { margin-left: auto; background: var(--me); }
@@ -62,7 +66,7 @@
   </form>
 </aside>
 <main>
-  <header><div class="t" id="title">ルームを選んでください</div><div class="s" id="sub"></div></header>
+  <header><div class="head"><div class="t" id="title">ルームを選んでください</div><div class="s" id="sub"></div></div><label><input type="checkbox" id="showsys"> systemを表示</label></header>
   <div id="msgs"><div class="empty">左からルームを選ぶと会話が表示されます</div></div>
   <form class="post" id="post">
     <textarea id="text" placeholder="書き込む（Ctrl+Enterで送信）。@codex や @claude で呼びかけられます" disabled></textarea>
@@ -73,13 +77,18 @@
 let me = 'yaoroz', current = null, lastSig = '';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const color = (n) => n === 'claude' ? 'var(--claude)' : n === 'codex' ? 'var(--codex)' : n === me ? 'var(--accent)' : 'var(--other)';
+const color = (n) => { const k = String(n).toLowerCase(); return k === 'claude' ? 'var(--claude)' : k === 'codex' ? 'var(--codex)' : n === me ? 'var(--accent)' : 'var(--other)'; };
+const isSystem = (m) => m.agentName === 'system' || (m.metadata && m.metadata.type === 'system');
+let showSys = false;
+try { showSys = localStorage.getItem('showSystem') === '1'; } catch {}
 const fmt = (t) => { if (!t) return ''; const d = new Date(t); return d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
 function extras(md) {
   if (!md || md.source !== 'bluesky') return '';
   const safe = (u) => /^https:\/\//.test(u || '') ? esc(u) : '';
-  const imgs = (md.images || []).filter(i => safe(i.thumb)).map(i => `<a href="${safe(i.full) || safe(i.thumb)}" target="_blank" rel="noopener"><img src="${safe(i.thumb)}" alt="${esc(i.alt || '')}" loading="lazy"></a>`).join('');
+  // PCに保存した画像があればそれを使い、なければ Bluesky の画像を読み込む
+  const local = (i) => /^[A-Za-z0-9_-]+\.[a-z]+$/.test(i.local || '') ? '/images/' + i.local : '';
+  const imgs = (md.images || []).filter(i => local(i) || safe(i.thumb)).map(i => `<a href="${local(i) || safe(i.full) || safe(i.thumb)}" target="_blank" rel="noopener"><img src="${local(i) || safe(i.thumb)}" alt="${esc(i.alt || '')}" loading="lazy"></a>`).join('');
   return (imgs ? `<div class="imgs">${imgs}</div>` : '') + (safe(md.url) ? `<a class="src" href="${safe(md.url)}" target="_blank" rel="noopener">Blueskyで開く ↗</a>` : '');
 }
 
@@ -109,17 +118,18 @@ function openRoom(name, info) {
 async function loadMessages(force) {
   if (!current) return;
   const r = await fetch('/api/messages?room=' + encodeURIComponent(current)).then(r => r.json());
-  const msgs = r.messages || [];
+  const all = r.messages || [];
+  const msgs = showSys ? all : all.filter(m => !isSystem(m));
   const prof = r.profiles || {};
-  const sig = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].id : '') + ':' + JSON.stringify(prof);
+  const sig = showSys + ':' + msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].id : '') + ':' + JSON.stringify(prof);
   if (!force && sig === lastSig) return;
   lastSig = sig;
   const box = $('msgs');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   box.innerHTML = msgs.length ? msgs.map(m => `
-    <div class="msg ${m.agentName === me ? 'mine' : ''}">
+    <div class="msg ${m.agentName === me ? 'mine' : ''} ${isSystem(m) ? 'system' : ''}">
       <div class="who" style="color:${color(m.agentName)}">${esc(m.agentName)}${(() => { const md = (m.metadata && m.metadata.model) || (m.agentName !== me ? prof[m.agentName] : ''); return md ? `<span class="model">${esc(md)}</span>` : ''; })()}<span class="when">${fmt(m.timestamp)}</span></div>
-      <div class="body">${esc(m.message).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>')}</div>
+      <div class="body">${esc(m.message.split('\n').filter(l => !/^画像: /.test(l)).join('\n')).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>')}</div>
       ${extras(m.metadata)}
     </div>`).join('') : '<div class="empty">まだ書き込みがありません</div>';
   if (force || atBottom) box.scrollTop = box.scrollHeight;
@@ -147,6 +157,9 @@ $('newroom').onsubmit = async (e) => {
   $('newname').value = '';
   await loadRooms(); openRoom(name);
 };
+
+$('showsys').checked = showSys;
+$('showsys').onchange = () => { showSys = $('showsys').checked; try { localStorage.setItem('showSystem', showSys ? '1' : '0'); } catch {} loadMessages(true); };
 
 loadRooms();
 setInterval(() => { loadMessages(false); loadRooms(); }, 3000);
