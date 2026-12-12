@@ -1,6 +1,7 @@
 bluesky.json
 bluesky-state.json
 viewer.log
+muse.log
 images/
 *.bak-*
 muse.config.json
