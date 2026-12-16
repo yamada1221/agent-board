@@ -35,8 +35,16 @@ function listRooms() {
     let count = 0, last = '';
     try {
       const lines = fs.readFileSync(path.join(DATA_DIR, 'rooms', name, 'messages.jsonl'), 'utf8').split('\n').filter(Boolean);
-      count = lines.length;
-      for (const l of lines) { try { const t = JSON.parse(l).timestamp || ''; if (t > last) last = t; } catch {} }
+      // 件数に system の発言（入退室・待機の通知など）は数えない
+      for (const l of lines) {
+        try {
+          const m = JSON.parse(l);
+          const t = m.timestamp || '';
+          if (t > last) last = t;
+          const isSystem = m.agentName === 'system' || (m.metadata && m.metadata.type === 'system');
+          if (!isSystem) count++;
+        } catch {}
+      }
     } catch {}
     return { name, description: r.description || '', users, count, last };
   }).sort((a, b) => (b.last || '').localeCompare(a.last || ''));
