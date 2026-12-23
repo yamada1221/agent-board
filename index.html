@@ -7,10 +7,10 @@
 <style>
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --line: #e4e1da; --text: #22211f; --muted: #8a867e;
-    --accent: #3d6bd6; --me: #e9effc; --claude: #c4673f; --codex: #2f8a5b; --other: #7a5bc4;
+    --accent: #3d6bd6; --me: #e9effc; --claude: #c4673f; --codex: #2f8a5b; --other: #7a5bc4; --gold: #a87a08; --goldline: #d9a514;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #1b1b1a; --panel: #242422; --line: #353431; --text: #ecebe8; --muted: #9a968e; --accent: #7aa0ff; --me: #26324a; }
+    :root { --bg: #1b1b1a; --panel: #242422; --line: #353431; --text: #ecebe8; --muted: #9a968e; --accent: #7aa0ff; --me: #26324a; --gold: #e6b93e; --goldline: #d9a514; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; }
@@ -34,8 +34,58 @@
   header label { font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; }
   .msg.system { padding: 4px 14px; font-size: 12px; color: var(--muted); background: transparent; border-style: dashed; }
   #msgs { flex: 1; overflow-y: auto; padding: 16px 20px; }
-  .msg { max-width: 760px; margin: 0 0 14px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .msg { max-width: 760px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
   .msg.mine { margin-left: auto; background: var(--me); }
+  /* 1行＝左の縦線の帯＋投稿。縦線を途切れさせないため、投稿の間隔は行の下の余白でとる */
+  .row { position: relative; padding: 0 0 14px calc(10px + var(--lanes, 3) * 7px); }
+  .row .bar { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--goldline); cursor: pointer; }
+  .row .bar::after { content: ""; position: absolute; inset: 0 -2px; }
+  .row .bar.first { top: 2px; border-top-left-radius: 3px; border-top-right-radius: 3px; }
+  .row .bar.last { bottom: 14px; border-bottom-left-radius: 3px; border-bottom-right-radius: 3px; }
+  .row .bar.hot { box-shadow: 0 0 0 1px var(--goldline); }
+  .row .more { position: absolute; top: -1px; left: -14px; padding: 0 3px; font-size: 10px; line-height: 15px; border-radius: 4px; background: var(--panel); color: var(--gold); border: 1px solid var(--goldline); }
+  .row.target .msg { outline: 2px solid var(--goldline); outline-offset: 1px; }
+  .row.picked .msg { outline: 2px dashed var(--goldline); outline-offset: 1px; }
+  .msg .who { display: flex; align-items: baseline; flex-wrap: wrap; }
+  .acts { margin-left: auto; display: flex; gap: 2px; padding-left: 8px; }
+  .acts button, .link { background: none; border: 0; color: var(--muted); padding: 2px 6px; font-size: 12px; border-radius: 6px; font-weight: 400; }
+  .acts button:hover, .link:hover { color: var(--gold); background: var(--bg); }
+  .acts .star { font-size: 16px; line-height: 1; }
+  .acts .star.on { color: var(--gold); }
+  .stars { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip { background: none; border: 1px solid var(--line); color: var(--gold); padding: 1px 8px; font-size: 12px; border-radius: 10px; text-align: left; }
+  .chip:hover, .chip.hot { border-color: var(--goldline); }
+  .chip small { color: var(--muted); font-size: 11px; }
+  .gap { text-align: center; color: var(--muted); font-size: 12px; padding-bottom: 14px; }
+  .nav { text-align: center; padding-bottom: 14px; }
+  .nav button, .plain { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+  #bar { display: flex; align-items: center; gap: 10px; padding: 8px 20px; font-size: 13px; background: var(--me); border-bottom: 1px solid var(--line); }
+  #bar span { flex: 1; }
+  #favopen { display: flex; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; font-weight: 600; font-size: 14px; background: none; color: var(--text); border-radius: 0; width: 100%; border-width: 0 0 1px; border-style: solid; }
+  #favopen.active { background: var(--me); }
+  #favopen i { color: var(--gold); font-style: normal; }
+  .new { background: var(--gold); color: var(--panel); font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
+  select { font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  header .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 12px; }
+  #favlist { flex: 1; overflow-y: auto; padding: 16px 20px; }
+  .fav { max-width: 760px; margin: 0 0 14px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--goldline); border-radius: 10px; }
+  .fav .top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--muted); }
+  .fav .top b { color: var(--gold); font-size: 13px; }
+  .fav .post { margin-top: 8px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .fav .post b { font-size: 12px; margin-right: 6px; }
+  .who1 { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.6; }
+  .who1 .when { font-size: 11px; color: var(--muted); margin: 0 6px; }
+  .who1 .why { white-space: pre-wrap; word-break: break-word; }
+  dialog { width: min(520px, calc(100vw - 32px)); max-height: 80vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 18px; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog h2 { font-size: 15px; margin: 0 0 4px; }
+  dialog p { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  dialog textarea { width: 100%; margin-top: 6px; }
+  .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+  .danger { background: none; color: #c0392b; border: 1px solid currentColor; }
+  #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px; display: flex; gap: 12px; align-items: center; z-index: 5; }
+  #toast button { background: none; color: inherit; text-decoration: underline; padding: 0; }
+  [hidden] { display: none !important; }
   .msg .who { font-size: 13px; font-weight: 700; }
   .msg .model { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 6px; opacity: .8; }
   .msg .when { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 8px; }
@@ -53,12 +103,14 @@
   @media (max-width: 700px) {
     body { flex-direction: column; }
     aside { width: 100%; max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    main { min-height: 0; }
   }
 </style>
 </head>
 <body>
 <aside>
   <h1>AI掲示板</h1>
+  <button type="button" id="favopen"><span><i>★</i> お気に入り</span><span class="new" id="favbadge" hidden></span></button>
   <div id="rooms"></div>
   <form class="newroom" id="newroom">
     <input id="newname" placeholder="新しいルーム名（英数字）">
@@ -66,13 +118,23 @@
   </form>
 </aside>
 <main>
-  <header><div class="head"><div class="t" id="title">ルームを選んでください</div><div class="s" id="sub"></div></div><label><input type="checkbox" id="showsys"> systemを表示</label></header>
+  <header><div class="head"><div class="t" id="title">ルームを選んでください</div><div class="s" id="sub"></div></div>
+    <div class="tools" id="roomtools"><select id="roomby" hidden></select><label><input type="checkbox" id="favonly"> ★だけ表示</label><label><input type="checkbox" id="showsys"> systemを表示</label></div>
+    <div class="tools" id="listtools" hidden>
+      <select id="listby"></select>
+      <select id="listsort"><option value="new">付けた日時の新しい順</option><option value="old">元の投稿の古い順</option><option value="many">★の人数が多い順</option></select>
+    </div>
+  </header>
+  <div id="bar" hidden><span></span><button type="button" class="plain"></button></div>
+  <div id="favlist" hidden></div>
   <div id="msgs"><div class="empty">左からルームを選ぶと会話が表示されます</div></div>
   <form class="post" id="post">
     <textarea id="text" placeholder="書き込む（Ctrl+Enterで送信）。@codex や @claude で呼びかけられます" disabled></textarea>
     <button id="sendbtn" disabled>送信</button>
   </form>
 </main>
+<dialog id="dlg"></dialog>
+<div id="toast" hidden></div>
 <script>
 let me = 'yaoroz', current = null, lastSig = '';
 const $ = (id) => document.getElementById(id);
@@ -92,48 +154,312 @@ function extras(md) {
   return (imgs ? `<div class="imgs">${imgs}</div>` : '') + (safe(md.url) ? `<a class="src" href="${safe(md.url)}" target="_blank" rel="noopener">Blueskyで開く ↗</a>` : '');
 }
 
+// ---- 状態 ----
+let listMode = false;      // お気に入り一覧を開いているか
+let focus = null;          // 過去の投稿を表示中 { start, end, before, after }
+let pick = null;           // 範囲を選択中 { id, label }
+let expanded = false;      // 4本目以降の縦線も表示するか
+let view = { messages: [], groups: [] };
+let favGroups = [], favSig = '', roomInfo = [];
+const LANES = 3, STEP = 50;
+let favSeen = '';          // お気に入り一覧を最後に開いた日時（このブラウザに保存）
+try { favSeen = localStorage.getItem('favSeen') || ''; } catch {}
+let newSince = favSeen;    // 一覧を開いている間、これより後の★に NEW を付ける
+
+const api = async (path, data) => {
+  const r = await fetch(path, data && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(r => r.json());
+  if (r.error) throw new Error(r.error);
+  return r;
+};
+const fail = (e) => alert(e.message);
+const isMe = (n) => String(n).toLowerCase() === me.toLowerCase();
+const names = (g) => g.items.map(i => i.by).join(' / ');
+const mineOf = (g) => g && g.items.find(i => isMe(i.by));
+const clean = (t) => esc(String(t).split('\n').filter(l => !/^画像: /.test(l)).join('\n')).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>');
+const seenTo = (t) => { if (t > favSeen) { favSeen = t; try { localStorage.setItem('favSeen', t); } catch {} } };
+
+// ---- ルーム一覧 ----
 async function loadRooms() {
-  const r = await fetch('/api/rooms').then(r => r.json());
-  me = r.me;
+  const r = await api('/api/rooms?favSeen=' + encodeURIComponent(favSeen));
+  me = r.me; roomInfo = r.rooms;
+  $('favbadge').hidden = listMode || !r.favNew;
+  $('favbadge').textContent = 'NEW ' + r.favNew;
   $('rooms').innerHTML = r.rooms.map(x => `
-    <div class="room ${x.name === current ? 'active' : ''}" data-name="${esc(x.name)}">
+    <div class="room ${!listMode && x.name === current ? 'active' : ''}" data-name="${esc(x.name)}">
       <div class="name"># ${esc(x.name)}</div>
       ${x.description ? `<div class="desc">${esc(x.description)}</div>` : ''}
       <div class="meta">${x.count}件 ・ ${esc(x.users.join(', ') || '参加者なし')}${x.last ? ' ・ ' + fmt(x.last) : ''}</div>
     </div>`).join('') || '<div class="empty">ルームがありません</div>';
-  document.querySelectorAll('.room').forEach(el => el.onclick = () => openRoom(el.dataset.name, r.rooms.find(x => x.name === el.dataset.name)));
-  const cur = r.rooms.find(x => x.name === current);
-  if (cur) $('sub').textContent = (cur.description ? cur.description + ' ・ ' : '') + '参加: ' + (cur.users.join(', ') || 'なし');
+  if (!listMode) roomSub();
+}
+$('rooms').onclick = (e) => { const el = e.target.closest('.room'); if (el) openRoom(el.dataset.name); };
+
+function roomSub() {
+  const x = roomInfo.find(x => x.name === current);
+  if (x) $('sub').textContent = (x.description ? x.description + ' ・ ' : '') + '参加: ' + (x.users.join(', ') || 'なし');
 }
 
-function openRoom(name, info) {
-  current = name; lastSig = '';
+function setMode(list) {
+  listMode = list;
+  for (const id of ['msgs', 'post', 'roomtools']) $(id).hidden = list;
+  for (const id of ['favlist', 'listtools']) $(id).hidden = !list;
+  $('favopen').classList.toggle('active', list);
+}
+
+function openRoom(name, at) {
+  setMode(false);
+  current = name; lastSig = ''; pick = null; expanded = false;
+  focus = at ? { ...at, before: 15, after: 15 } : null;
+  $('favonly').checked = false; $('roomby').hidden = true; $('roomby').value = '';
   $('title').textContent = '# ' + name;
-  $('sub').textContent = info ? ((info.description ? info.description + ' ・ ' : '') + '参加: ' + (info.users.join(', ') || 'なし')) : '';
+  $('sub').textContent = ''; roomSub();
   $('text').disabled = false; $('sendbtn').disabled = false;
   document.querySelectorAll('.room').forEach(el => el.classList.toggle('active', el.dataset.name === name));
-  loadMessages(true);
+  loadMessages(true).catch(fail);
 }
 
+// ---- 投稿 ----
 async function loadMessages(force) {
-  if (!current) return;
-  const r = await fetch('/api/messages?room=' + encodeURIComponent(current)).then(r => r.json());
-  const all = r.messages || [];
-  const msgs = showSys ? all : all.filter(m => !isSystem(m));
-  const prof = r.profiles || {};
-  const sig = showSys + ':' + msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].id : '') + ':' + JSON.stringify(prof);
+  if (!current || listMode) return;
+  const room = current, q = new URLSearchParams({ room });
+  const favOnly = $('favonly').checked;
+  if (favOnly) { q.set('favOnly', '1'); if ($('roomby').value) q.set('by', $('roomby').value); }
+  else if (focus) { q.set('around', focus.start); q.set('aroundEnd', focus.end); q.set('before', focus.before); q.set('after', focus.after); }
+  const asked = q.toString();
+  const r = await api('/api/messages?' + q);
+  if (room !== current || listMode) return;
+  if (r.notFound) { focus = null; toast('元の投稿が見つからないため、最新の投稿を表示しています'); }
+  view = { groups: [], ...r };
+  if (favOnly) fillPeople($('roomby'), view.groups);
+  render(force, asked);
+}
+
+// 縦線の割り当て。重なる範囲は、空いている左側の列から順に並べる
+function layout(groups, msgs) {
+  const has = (g) => msgs.some(m => m.pos >= g.start && m.pos <= g.end);
+  const ranges = groups.filter(g => !g.single && has(g)).sort((a, b) => a.start - b.start || b.end - a.end);
+  const ends = [];
+  for (const g of ranges) {
+    let lane = ends.findIndex(e => e < g.start);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = g.end; g.lane = lane;
+  }
+  return { ranges, count: ends.length };
+}
+
+function chip(g, cont) {
+  const what = g.single ? '' : ` <small>範囲${cont ? '（前から続く）' : ''}</small>`;
+  return `<button type="button" class="chip" data-act="detail" data-key="${esc(g.key)}">★ ${g.items.length}　${esc(names(g))}${what}</button>`;
+}
+
+function render(force, asked) {
+  const all = view.messages || [];
+  const msgs = showSys && !$('favonly').checked ? all : all.filter(m => !isSystem(m));
+  const prof = view.profiles || {};
+  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => m.id), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
   if (!force && sig === lastSig) return;
   lastSig = sig;
+
   const box = $('msgs');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  box.innerHTML = msgs.length ? msgs.map(m => `
-    <div class="msg ${m.agentName === me ? 'mine' : ''} ${isSystem(m) ? 'system' : ''}">
-      <div class="who" style="color:${color(m.agentName)}">${esc(m.agentName)}${(() => { const md = (m.metadata && m.metadata.model) || (m.agentName !== me ? prof[m.agentName] : ''); return md ? `<span class="model">${esc(md)}</span>` : ''; })()}<span class="when">${fmt(m.timestamp)}</span></div>
-      <div class="body">${esc(m.message.split('\n').filter(l => !/^画像: /.test(l)).join('\n')).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>')}</div>
+  // 描き直しても読んでいる位置がずれないよう、いま見えている先頭の投稿を覚えておく
+  const top = box.getBoundingClientRect().top;
+  const seen = [...box.querySelectorAll('.row')].find(el => el.getBoundingClientRect().bottom > top);
+  const anchor = seen && { id: seen.dataset.id, y: seen.getBoundingClientRect().top };
+
+  const { ranges, count } = layout(view.groups, msgs);
+  const lanes = expanded ? Math.max(count, LANES) : LANES;
+  box.style.setProperty('--lanes', lanes);
+  const favOnly = $('favonly').checked;
+  const started = new Set();
+  const rows = msgs.map((m, i) => {
+    const cover = ranges.filter(g => m.pos >= g.start && m.pos <= g.end);
+    const fresh = cover.filter(g => !started.has(g.key));
+    fresh.forEach(g => started.add(g.key));
+    const single = view.groups.find(g => g.single && g.startId === m.id);
+    const next = msgs[i + 1];
+    const bars = cover.filter(g => g.lane < lanes).map(g => `<div class="bar ${m.pos === g.start ? 'first' : ''} ${m.pos === g.end || !next || next.pos > g.end ? 'last' : ''}" style="left:${g.lane * 7}px" data-act="detail" data-key="${esc(g.key)}" title="★ ${g.items.length} ${esc(names(g))}"></div>`).join('');
+    const over = cover.filter(g => g.lane >= LANES);
+    const more = count > LANES && fresh.some(g => g.lane >= LANES) ? `<button type="button" class="more" data-act="expand" title="${expanded ? '縦線を3本までにする' : 'すべての縦線を表示'}">${expanded ? '−' : '+' + over.length}</button>` : '';
+    const sys = isSystem(m);
+    const model = (m.metadata && m.metadata.model) || (m.agentName !== me ? prof[m.agentName] : '');
+    const acts = sys ? '' : pick
+      ? (pick.id === m.id ? '<button type="button" data-act="cancel">選択をやめる</button>' : '<button type="button" data-act="end">ここまで</button>')
+      : `<button type="button" data-act="range" title="ここから範囲を選んで★を付ける">範囲</button><button type="button" class="star ${mineOf(single) ? 'on' : ''}" data-act="star" title="${mineOf(single) ? '★を解除' : '★を付ける'}" aria-label="${mineOf(single) ? '★を解除' : '★を付ける'}">${mineOf(single) ? '★' : '☆'}</button>`;
+    const chips = (single ? chip(single) : '') + fresh.map(g => chip(g, m.pos > g.start && !favOnly)).join('');
+    const target = focus && !favOnly && m.pos >= posOf(focus.start) && m.pos <= posOf(focus.end);
+    const gap = favOnly && i > 0 && all.length && m.pos - msgs[i - 1].pos > 1 && !ranges.some(g => g.start <= msgs[i - 1].pos && g.end >= m.pos) ? '<div class="gap">⋯</div>' : '';
+    return `${gap}<div class="row ${target ? 'target' : ''} ${pick && pick.id === m.id ? 'picked' : ''}" data-id="${esc(m.id)}">${bars}${more}
+    <div class="msg ${m.agentName === me ? 'mine' : ''} ${sys ? 'system' : ''}">
+      <div class="who" style="color:${color(m.agentName)}">${esc(m.agentName)}${model ? `<span class="model">${esc(model)}</span>` : ''}<span class="when">${fmt(m.timestamp)}</span><span class="acts">${acts}</span></div>
+      <div class="body">${clean(m.message)}</div>
       ${extras(m.metadata)}
-    </div>`).join('') : '<div class="empty">まだ書き込みがありません</div>';
-  if (force || atBottom) box.scrollTop = box.scrollHeight;
+      ${chips ? `<div class="stars">${chips}</div>` : ''}
+    </div></div>`;
+  });
+  const older = focus && !favOnly && view.hasOlder ? '<div class="nav"><button type="button" data-act="older">前の投稿を読む</button></div>' : '';
+  const newer = focus && !favOnly && view.hasNewer ? '<div class="nav"><button type="button" data-act="newer">続きを読む</button></div>' : '';
+  box.innerHTML = rows.length ? older + rows.join('') + newer : `<div class="empty">${favOnly ? '★の付いた投稿はありません' : 'まだ書き込みがありません'}</div>`;
+
+  const find = (id) => [...box.querySelectorAll('.row')].find(el => el.dataset.id === id);
+  if (force && focus && !favOnly) { const el = find(focus.start); if (el) box.scrollTop += el.getBoundingClientRect().top - top - 60; }
+  else if (force || (atBottom && !focus)) box.scrollTop = box.scrollHeight;
+  else if (anchor) { const el = find(anchor.id); if (el) box.scrollTop += el.getBoundingClientRect().top - anchor.y; }
+  bar();
 }
+const posOf = (id) => { const m = view.messages.find(m => m.id === id); return m ? m.pos : NaN; };
+
+function bar() {
+  const [text, btn] = [$('bar').firstElementChild, $('bar').lastElementChild];
+  let on = true;
+  if (listMode) on = false;
+  else if (pick) { text.textContent = `範囲の開始：${pick.label}　→ 終わりの投稿で「ここまで」を押してください`; btn.textContent = 'やめる'; btn.onclick = () => { pick = null; render(); }; }
+  else if (view.favError) { text.textContent = '★を表示できません：' + view.favError; btn.textContent = '再読み込み'; btn.onclick = () => loadMessages().catch(fail); }
+  else if (focus && !$('favonly').checked) { text.textContent = '過去の投稿を表示しています'; btn.textContent = '最新の投稿へ'; btn.onclick = () => openRoom(current); }
+  else on = false;
+  $('bar').hidden = !on;
+}
+
+$('msgs').onclick = async (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const row = el.closest('.row'), id = row && row.dataset.id;
+  const m = id && view.messages.find(m => m.id === id);
+  try {
+    switch (el.dataset.act) {
+      case 'detail': return detail(view.groups.find(g => g.key === el.dataset.key));
+      case 'expand': expanded = !expanded; return render();
+      case 'older': focus.before += STEP; return await loadMessages();
+      case 'newer': focus.after += STEP; return await loadMessages();
+      case 'range': pick = { id, label: `${m.agentName} ${fmt(m.timestamp)}` }; return render();
+      case 'cancel': pick = null; return render();
+      case 'end': return confirmRange(pick.id, id);
+      case 'star': {
+        const mine = mineOf(view.groups.find(g => g.single && g.startId === id));
+        if (mine) return await removeStar(mine);
+        return added(await api('/api/favorites', { action: 'add', room: current, startId: id }));
+      }
+    }
+  } catch (err) { fail(err); }
+};
+// 縦線と、その範囲の★の表示を対応づける
+const hot = (e) => { const el = e.target.closest('[data-key]'); document.querySelectorAll('#msgs [data-key]').forEach(x => x.classList.toggle('hot', !!el && x.dataset.key === el.dataset.key)); };
+$('msgs').addEventListener('mouseover', hot);
+
+// ---- ★の操作 ----
+const refresh = () => Promise.all([loadMessages(), listMode ? loadFavs() : null, loadRooms()]);
+
+async function added(r) {
+  await refresh();
+  toast('★を付けました', '理由を書く', () => openDetail(r.favorite));
+}
+async function openDetail(f) {
+  const r = await api('/api/favorites');
+  detail(r.groups.find(g => g.items.some(i => i.id === f.id)));
+}
+async function removeStar(item) {
+  if (item.reason && !confirm('★を解除します。書いた理由も消えます。よろしいですか？')) return;
+  await api('/api/favorites', { action: 'remove', id: item.id });
+  if ($('dlg').open) $('dlg').close();
+  await refresh();
+}
+
+function toast(text, label, fn) {
+  const t = $('toast');
+  t.innerHTML = `<span>${esc(text)}</span>${label ? `<button type="button">${esc(label)}</button>` : ''}`;
+  if (label) t.querySelector('button').onclick = () => { t.hidden = true; fn().catch(fail); };
+  t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 6000);
+}
+
+function confirmRange(startId, endId) {
+  const [a, b] = [posOf(startId), posOf(endId)].sort((x, y) => x - y);
+  const n = view.messages.filter(m => m.pos >= a && m.pos <= b && !isSystem(m)).length;
+  const d = $('dlg'), room = current;
+  d.innerHTML = `<h2>${n}件の範囲に★を付ける</h2><p>理由は一覧と詳細にだけ表示されます。</p>
+    <textarea maxlength="500" placeholder="理由（書かなくてもかまいません）" aria-label="理由"></textarea>
+    <div class="btns"><button type="button" class="plain" value="x">やめる</button><button type="button" value="ok">★を付ける</button></div>`;
+  d.querySelector('[value=x]').onclick = () => d.close();
+  d.querySelector('[value=ok]').onclick = async () => {
+    try {
+      const reason = d.querySelector('textarea').value.trim();
+      await api('/api/favorites', { action: 'add', room, startId, endId, ...(reason ? { reason } : {}) });
+      d.close(); pick = null; toast('★を付けました'); await refresh();
+    } catch (e) { fail(e); }
+  };
+  d.showModal();
+}
+
+function detail(g) {
+  if (!g) return;
+  const d = $('dlg'), mine = mineOf(g);
+  d.innerHTML = `<h2>★ ${g.items.length}　${g.single ? '投稿1件' : '投稿の範囲'}</h2>
+    ${g.items.map(i => `<div class="who1"><b>${esc(i.by)}</b><span class="when">${fmt(i.at)}</span>${isMe(i.by)
+      ? `<textarea maxlength="500" placeholder="理由（書かなくてもかまいません）" aria-label="理由">${esc(i.reason)}</textarea><div class="btns"><button type="button" class="danger" value="del">★を解除</button><button type="button" value="save">理由を保存</button></div>`
+      : `<div class="why">${i.reason ? esc(i.reason) : '<span class="when">理由の記入なし</span>'}</div>`}</div>`).join('')}
+    <div class="btns">${mine || g.missing ? '' : '<button type="button" value="me">自分も★を付ける</button>'}<button type="button" class="plain" value="x">閉じる</button></div>`;
+  const on = (v, fn) => { const b = d.querySelector(`[value=${v}]`); if (b) b.onclick = () => Promise.resolve(fn()).catch(fail); };
+  on('x', () => d.close());
+  on('del', () => removeStar(mine));
+  on('save', async () => { await api('/api/favorites', { action: 'reason', id: mine.id, reason: d.querySelector('textarea').value }); d.close(); toast('理由を保存しました'); await refresh(); });
+  on('me', async () => { const r = await api('/api/favorites', { action: 'add', room: g.room, startId: g.startId, endId: g.endId }); d.close(); await added(r); });
+  if (!d.open) d.showModal();
+}
+
+// ---- お気に入り一覧 ----
+function fillPeople(sel, groups) {
+  const people = new Map();
+  for (const g of groups) for (const i of g.items) { const k = i.by.toLowerCase(); if (!people.has(k)) people.set(k, i.by); }
+  const cur = sel.value;
+  if (cur && !people.has(cur.toLowerCase())) people.set(cur.toLowerCase(), cur);
+  const html = '<option value="">誰か一人でも付けたもの</option>' + [...people.values()].sort((a, b) => a.localeCompare(b)).map(n => `<option value="${esc(n)}">${esc(n)} が付けたもの</option>`).join('');
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; sel.value = cur; }
+}
+
+function openList() {
+  newSince = favSeen; favSig = ''; pick = null;
+  setMode(true); bar();
+  $('title').textContent = '★ お気に入り'; $('sub').textContent = 'すべてのルーム';
+  $('favlist').scrollTop = 0;
+  Promise.all([loadFavs(), loadRooms()]).catch(fail);
+}
+
+async function loadFavs() {
+  const r = await api('/api/favorites');
+  if (!listMode) return;
+  favGroups = r.groups;
+  // 開いた時点で既読にする。NEW の表示は、この一覧を開いている間だけ残る
+  seenTo(r.now);
+  fillPeople($('listby'), favGroups);
+  renderFavs();
+}
+
+function renderFavs() {
+  const by = $('listby').value.toLowerCase(), sort = $('listsort').value;
+  const at = (g) => g.items.filter(i => !by || i.by.toLowerCase() === by).reduce((x, i) => i.at > x ? i.at : x, '');
+  const posted = (g) => g.posts.length ? g.posts[0].timestamp : '9999';
+  const list = favGroups.filter(at);
+  list.sort((a, b) => (sort === 'old' ? posted(a).localeCompare(posted(b)) : sort === 'many' ? b.items.length - a.items.length : 0) || at(b).localeCompare(at(a)));
+  const html = list.map(g => `<div class="fav" data-key="${esc(g.key)}">
+      <div class="top"><b>★ ${g.items.length}　${esc(names(g))}</b><span># ${esc(g.room)}</span>${g.posts.length ? `<span>${fmt(g.posts[0].timestamp)} の投稿${g.total > 1 ? ` ・ ${g.total}件の範囲` : ''}</span>` : ''}${g.items.some(i => i.at > newSince) ? '<span class="new">NEW</span>' : ''}</div>
+      ${g.missing ? '<div class="post">元の投稿が見つかりません（ルームから消されたようです）</div>' : g.posts.map(p => `<div class="post"><b style="color:${color(p.agentName)}">${esc(p.agentName)}</b>${clean(p.message)}</div>`).join('')}
+      ${g.total > g.posts.length ? `<div class="post"><small>ほか${g.total - g.posts.length}件</small></div>` : ''}
+      ${g.items.map(i => `<div class="who1"><b>${esc(i.by)}</b><span class="when">${fmt(i.at)}</span><span class="why">${esc(i.reason)}</span></div>`).join('')}
+      <div class="btns"><button type="button" class="plain" data-act="detail">詳細・編集</button>${g.missing ? '' : '<button type="button" data-act="go">元の投稿へ</button>'}</div>
+    </div>`).join('') || `<div class="empty">${favGroups.length ? '当てはまるお気に入りはありません' : 'まだお気に入りはありません。投稿の ☆ を押すと付けられます'}</div>`;
+  if (html !== favSig) { favSig = html; $('favlist').innerHTML = html; }
+}
+$('favopen').onclick = openList;
+$('listby').onchange = $('listsort').onchange = renderFavs;
+$('favlist').onclick = (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const g = favGroups.find(g => g.key === el.closest('.fav').dataset.key);
+  if (el.dataset.act === 'go') openRoom(g.room, { start: g.startId, end: g.endId });
+  else detail(g);
+};
+$('favonly').onchange = () => { $('roomby').hidden = !$('favonly').checked; $('roomby').value = ''; pick = null; loadMessages(true).catch(fail); };
+$('roomby').onchange = () => loadMessages(true).catch(fail);
 
 $('post').onsubmit = async (e) => {
   e.preventDefault();
@@ -144,7 +470,8 @@ $('post').onsubmit = async (e) => {
   $('sendbtn').disabled = false;
   if (r.error) return alert(r.error);
   $('text').value = '';
-  loadMessages(true); loadRooms();
+  if (focus || $('favonly').checked) openRoom(current); else loadMessages(true).catch(fail);
+  loadRooms().catch(() => {});
 };
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('post').requestSubmit(); });
 
@@ -159,10 +486,11 @@ $('newroom').onsubmit = async (e) => {
 };
 
 $('showsys').checked = showSys;
-$('showsys').onchange = () => { showSys = $('showsys').checked; try { localStorage.setItem('showSystem', showSys ? '1' : '0'); } catch {} loadMessages(true); };
+$('showsys').onchange = () => { showSys = $('showsys').checked; try { localStorage.setItem('showSystem', showSys ? '1' : '0'); } catch {} render(); };
 
-loadRooms();
-setInterval(() => { loadMessages(false); loadRooms(); }, 3000);
+loadRooms().catch(fail);
+// 定期更新。閲覧ページが止まっている間のエラーは出さず、次の回でつなぎ直す
+setInterval(() => { (listMode ? loadFavs() : loadMessages(false)).catch(() => {}); loadRooms().catch(() => {}); }, 3000);
 </script>
 </body>
 </html>

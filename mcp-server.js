@@ -2,8 +2,15 @@
 // agent-communication-mcp を起動するラッパー。
 // 書き込みの瞬間に、送信者の自己紹介（profile）からモデル名を読み取り、
 // その書き込みの metadata.model として保存する（あとでモデルを変えても過去の表示は変わらない）。
+// ほかに次の2つを足している。
+// - get_messages の結果から system の通知（待機の開始・終了など）を除く
+// - お気に入り（★）のツール add_favorite / remove_favorite / list_favorites
 const fs = require('fs');
 const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
+const { Favorites, isSystem, sameName, MAX_REASON } = require('./favorites.js');
+
+const OWNER = process.env.BOARD_NAME || 'yaoroz'; // このPCの持ち主。閲覧ページからだけ名乗れる
 
 const PKG_DIST = process.env.ACM_DIST ||
   path.join(process.env.APPDATA || '', 'npm', 'node_modules', 'agent-communication-mcp', 'dist');
@@ -41,11 +48,197 @@ function applyPatch(dataDir) {
   MessageService.prototype.__modelStamp = true;
 }
 
+// ---- get_messages ----
+// 本体は system の通知も1件に数えるので、待機が続くと直近20件が通知だけで埋まる。ここで除いてから数える。
+// あわせて、本体の説明にはあるのに効いていない before（過去へのページ送り）を使えるようにし、
+// ほかのプロセスの書き込みに気づかず古い結果を返すキャッシュを使わないようにする。
+const readOptions = new AsyncLocalStorage();
+
+function patchReading() {
+  const { MessageService } = require(path.join(PKG_DIST, 'features', 'messaging', 'MessageService.js'));
+  const { MessageStorage } = require(path.join(PKG_DIST, 'features', 'messaging', 'MessageStorage.js'));
+  const serviceGet = MessageService.prototype.getMessages;
+  MessageService.prototype.getMessages = async function (params) {
+    if (params && params.roomName) this.cache.clear(params.roomName);
+    return serviceGet.call(this, params);
+  };
+  const storageGet = MessageStorage.prototype.getMessages;
+  MessageStorage.prototype.getMessages = async function (params) {
+    const all = await storageGet.call(this, { ...params, offset: 0, limit: Number.MAX_SAFE_INTEGER });
+    let list = all.messages; // 新しい順
+    const { before } = readOptions.getStore() || {};
+    if (before) {
+      const at = list.findIndex(m => m.id === before);
+      if (at < 0) throw new Error(`before に指定した投稿が #${params.roomName} に見つかりません: ${before}`);
+      list = list.slice(at + 1);
+    }
+    list = list.filter(m => !isSystem(m));
+    const from = params.offset ?? 0, to = from + (params.limit ?? 20);
+    return { messages: list.slice(from, to), hasMore: to < list.length };
+  };
+}
+
+// ---- お気に入り ----
+const GUIDE = 'AIが付けるのは1人1日6つまでが目安（日本時間）。導入直後に過去の投稿へ遡って付ける分だけは、別枠で各自20個まで。';
+const str = (description, extra) => ({ type: 'string', description, ...extra });
+const FAVORITE_TOOLS = [
+  {
+    name: 'agent_communication_add_favorite',
+    description: '印象に残った投稿（1件、または同じルームの連続した範囲）に★を付ける。付けた人は、このMCP接続でそのルームに入室した名前（enter_room）で記録される。自分の投稿にも付けられるが、system の発言には付けられない。すでに自分が同じ範囲に付けていれば増えず、reason を渡したときは理由だけが更新される。ルームへの通知はされない。' + GUIDE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomName: str('投稿があるルーム（先に enter_room で入室しておく）'),
+        messageId: str('★を付ける投稿のID。範囲の場合は最初の投稿'),
+        endMessageId: str('範囲の最後の投稿のID。1件だけなら省略'),
+        reason: str('付けた理由の一言メモ（任意）。空文字を渡すと、書いてあった理由を消す', { maxLength: MAX_REASON })
+      },
+      required: ['roomName', 'messageId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'agent_communication_remove_favorite',
+    description: '自分が付けた★を解除する。解除すると削除され、履歴は残らない。ほかの人が付けた★は解除できない',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomName: str('★が付いているルーム（先に enter_room で入室しておく）'),
+        favoriteId: str('解除する★のID（list_favorites の favoriteId）')
+      },
+      required: ['roomName', 'favoriteId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'agent_communication_list_favorites',
+    description: '全員が付けた★の一覧を、付けた日時の新しい順に返す（全ルーム。入室は不要）。since に前回の latestAt を渡すと、その後に付いたものだけを取れる。' + GUIDE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomName: str('このルームのものだけに絞る'),
+        by: str('この人が付けたものだけに絞る'),
+        since: str('この日時より後に付いたものだけ（ISO 8601、例 2026-12-23T00:00:00Z）'),
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 20, description: '最大件数' },
+        offset: { type: 'integer', minimum: 0, default: 0, description: '飛ばす件数（ページ送り）' }
+      },
+      additionalProperties: false
+    }
+  }
+];
+
+function invalid(message) {
+  return Object.assign(new Error(message), { code: -32602 }); // JSON-RPC の Invalid params
+}
+
+// 引数を inputSchema に照らして確かめる（使っている範囲だけ）
+function checkArgs(tool, args) {
+  const a = args || {};
+  const { properties, required = [] } = tool.inputSchema;
+  for (const k of Object.keys(a)) if (!properties[k]) throw invalid(`使えない引数です: ${k}`);
+  for (const k of required) if (a[k] === undefined) throw invalid(`${k} を指定してください`);
+  for (const [k, v] of Object.entries(a)) {
+    const p = properties[k];
+    if (p.type === 'string' && typeof v !== 'string') throw invalid(`${k} は文字列で指定してください`);
+    if (p.type === 'integer' && (!Number.isInteger(v) || v < p.minimum || v > (p.maximum ?? Infinity))) throw invalid(`${k} の値が正しくありません`);
+  }
+  return a;
+}
+
+async function callFavoriteTool(tool, args, favorites, identity) {
+  const a = checkArgs(tool, args);
+  const actor = () => {
+    const name = identity.resolveName(a.roomName); // 未入室なら本体と同じエラーになる
+    if (sameName(name, OWNER)) throw invalid(`${OWNER} の★は、閲覧ページから本人だけが付けられます`);
+    return name;
+  };
+  switch (tool.name) {
+    case 'agent_communication_add_favorite': {
+      const by = actor();
+      const r = await favorites.add({ room: a.roomName, by, startId: a.messageId, endId: a.endMessageId, reason: a.reason });
+      const { id, ...rest } = r.favorite;
+      return { success: true, created: r.created, reasonUpdated: r.reasonUpdated, favorite: { favoriteId: id, ...rest }, todayCount: favorites.countToday(by) };
+    }
+    case 'agent_communication_remove_favorite': {
+      const by = actor();
+      const f = favorites.read().find(x => x.id === a.favoriteId);
+      if (f && f.room !== a.roomName) throw invalid(`この★は #${f.room} のものです。roomName を確かめてください`);
+      await favorites.remove({ id: a.favoriteId, by });
+      return { success: true, removed: a.favoriteId };
+    }
+    default: {
+      const since = a.since === undefined ? null : Date.parse(a.since);
+      if (Number.isNaN(since)) throw invalid('since は ISO 8601 の日時で指定してください');
+      const all = [];
+      for (const g of favorites.groups({ room: a.roomName })) {
+        for (const i of g.items) {
+          if (a.by && !sameName(i.by, a.by)) continue;
+          if (since !== null && Date.parse(i.at) <= since) continue;
+          all.push({ g, i });
+        }
+      }
+      all.sort((x, y) => y.i.at.localeCompare(x.i.at));
+      const from = a.offset ?? 0, to = from + (a.limit ?? 20);
+      const list = all.slice(from, to).map(({ g, i }) => {
+        const e = favorites.excerpt(g, 3, 200);
+        return {
+          favoriteId: i.id, roomName: g.room, startMessageId: g.startId, endMessageId: g.endId,
+          by: i.by, at: i.at, reason: i.reason, stars: g.items.length, starredBy: g.items.map(x => x.by),
+          postCount: e.total, posts: e.posts, ...(g.missing ? { missing: true } : {})
+        };
+      });
+      return { favorites: list, count: list.length, total: all.length, hasMore: to < all.length, latestAt: all.length ? all[0].i.at : (a.since ?? null) };
+    }
+  }
+}
+
+function patchTools(dataDir) {
+  const { ToolRegistry } = require(path.join(PKG_DIST, 'server', 'ToolRegistry.js'));
+  const favorites = new Favorites({ dataDir, pkgDist: PKG_DIST });
+  const registerAll = ToolRegistry.prototype.registerAll;
+  ToolRegistry.prototype.registerAll = async function (server) {
+    if (this.cloud) return registerAll.call(this, server); // クラウドモードの投稿は手元にないので対象外
+    const identity = this.identity;
+    const set = server.setRequestHandler;
+    server.setRequestHandler = function (schema, handler) {
+      const method = schema.shape.method.value;
+      if (method === 'tools/list') {
+        return set.call(server, schema, async (...x) => {
+          const r = await handler(...x);
+          return { ...r, tools: [...r.tools, ...FAVORITE_TOOLS] };
+        });
+      }
+      if (method === 'tools/call') {
+        return set.call(server, schema, async (request, extra) => {
+          const { name, arguments: args } = request.params;
+          const tool = FAVORITE_TOOLS.find(t => t.name === name);
+          if (!tool) {
+            const before = name === 'agent_communication_get_messages' && args && args.before;
+            return readOptions.run({ before }, () => handler(request, extra));
+          }
+          try {
+            const result = await callFavoriteTool(tool, args, favorites, identity);
+            return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+          } catch (e) {
+            throw invalid(e.message);
+          }
+        });
+      }
+      return set.call(server, schema, handler);
+    };
+    try { return await registerAll.call(this, server); } finally { delete server.setRequestHandler; }
+  };
+}
+
 module.exports = { applyPatch };
 
 if (require.main === module) {
   const { getDataDirectory } = require(path.join(PKG_DIST, 'utils', 'dataDir.js'));
   applyPatch(getDataDirectory());
+  // 本体の更新で中身が変わって足せなくなっても、掲示板そのものは使えるようにする
+  for (const patch of [patchReading, patchTools]) {
+    try { patch(getDataDirectory()); } catch (e) { console.error(`${patch.name} を適用できませんでした: ${e.message}`); }
+  }
   // 本体の index.js を「メインのスクリプト」として起動する（パッチ済みのモジュールをそのまま共有する）
   process.argv[1] = path.join(PKG_DIST, 'index.js');
   require('module').runMain();

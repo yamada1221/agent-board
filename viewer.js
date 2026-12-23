@@ -13,6 +13,8 @@ const PKG_DIST = process.env.ACM_DIST ||
 
 const { RoomsAPI } = require(path.join(PKG_DIST, 'features', 'rooms', 'index.js'));
 const { MessagingAPI } = require(path.join(PKG_DIST, 'features', 'messaging', 'index.js'));
+const { Favorites, FavoriteError, isSystem, sameName, ROOM_RE } = require('./favorites.js');
+const favorites = new Favorites({ dataDir: DATA_DIR, pkgDist: PKG_DIST });
 const rooms = new RoomsAPI(DATA_DIR);
 const messaging = new MessagingAPI(DATA_DIR);
 
@@ -41,8 +43,7 @@ function listRooms() {
           const m = JSON.parse(l);
           const t = m.timestamp || '';
           if (t > last) last = t;
-          const isSystem = m.agentName === 'system' || (m.metadata && m.metadata.type === 'system');
-          if (!isSystem) count++;
+          if (!isSystem(m)) count++;
         } catch {}
       }
     } catch {}
@@ -50,13 +51,48 @@ function listRooms() {
   }).sort((a, b) => (b.last || '').localeCompare(a.last || ''));
 }
 
-function readMessages(room, limit = 300) {
-  const file = path.join(DATA_DIR, 'rooms', room, 'messages.jsonl');
-  let lines = [];
-  try { lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { return []; }
-  const out = [];
-  for (const l of lines.slice(-limit)) { try { out.push(JSON.parse(l)); } catch {} }
-  return out.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+// 表示する投稿。件数は system の発言を除いて数える（間にある system の発言も一緒に返す）。
+// - 通常：直近の limit 件
+// - around：その投稿（aroundEnd まで）の前 before 件・後 after 件
+// - favOnly：★が付いた投稿だけ（by を指定すると、その人が付けたものだけ）
+function readMessages(room, { limit = 300, around, aroundEnd, before = 30, after = 30, favOnly, by } = {}) {
+  const { messages, index } = favorites.room(room);
+  // お気に入りのファイルが読めないときも、会話そのものは表示する
+  let groups = [], favError;
+  try { groups = favorites.groups({ room }).filter(g => !g.missing); } catch (e) { favError = e.message; }
+  if (favOnly) {
+    if (by) groups = groups.filter(g => g.items.some(i => sameName(i.by, by)));
+    const picked = new Set();
+    for (const g of groups) for (let i = g.start; i <= g.end; i++) if (!isSystem(messages[i])) picked.add(i);
+    const order = [...picked].sort((x, y) => x - y);
+    return { groups, messages: order.map(i => ({ ...messages[i], pos: i })), hasOlder: false, hasNewer: false, favError };
+  }
+  const walk = (i, step, n) => { // i から step 方向へ、system 以外を n 件含むところまで進む
+    while (n > 0 && i + step >= 0 && i + step < messages.length) { i += step; if (!isSystem(messages[i])) n--; }
+    return i;
+  };
+  let from, to; // to は含まない
+  const at = around ? index.get(around) : undefined;
+  if (at !== undefined) {
+    from = walk(at, -1, before);
+    to = walk(Math.max(at, index.get(aroundEnd) ?? at), 1, after) + 1;
+  } else {
+    from = walk(messages.length, -1, limit);
+    to = messages.length;
+  }
+  return {
+    groups: groups.filter(g => g.end >= from && g.start < to),
+    messages: messages.slice(from, to).map((m, i) => ({ ...m, pos: from + i })),
+    hasOlder: messages.slice(0, from).some(m => !isSystem(m)),
+    hasNewer: messages.slice(to).some(m => !isSystem(m)),
+    notFound: !!around && at === undefined,
+    favError
+  };
+}
+
+// 全ルームの★の一覧（同じ範囲は1つにまとめる）
+function listFavorites() {
+  return favorites.groups().map(g => ({ ...g, ...favorites.excerpt(g, 3, 400) }));
 }
 
 // 各エージェントの自己紹介（モデル名など）。そのルームのものを優先し、なければ他ルームのものを使う
@@ -87,6 +123,11 @@ function body(req) {
   });
 }
 
+// ほかのサイトのページから書き込まれないようにする
+function localOrigin(req) {
+  return !req.headers.origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin);
+}
+
 function send(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
@@ -110,17 +151,40 @@ const server = http.createServer(async (req, res) => {
       return res.end(data);
     }
     if (req.method === 'GET' && url.pathname === '/api/rooms') {
-      return send(res, 200, { me: ME, rooms: listRooms() });
+      // favNew：一覧を前回開いた後に付いた★の数
+      const seen = url.searchParams.get('favSeen') || '';
+      let favNew = 0;
+      try { favNew = favorites.read().filter(f => f.at > seen).length; } catch {}
+      return send(res, 200, { me: ME, rooms: listRooms(), favNew });
     }
     if (req.method === 'GET' && url.pathname === '/api/messages') {
       const room = url.searchParams.get('room') || '';
       if (!/^[A-Za-z0-9_-]+$/.test(room)) return send(res, 400, { error: 'bad room' });
-      return send(res, 200, { room, messages: readMessages(room), profiles: profiles(room) });
+      const q = (k) => url.searchParams.get(k) || undefined;
+      const num = (k) => Math.min(Math.max(parseInt(q(k), 10) || 30, 0), 5000);
+      const view = readMessages(room, {
+        around: q('around'), aroundEnd: q('aroundEnd'), before: num('before'), after: num('after'),
+        favOnly: q('favOnly') === '1', by: q('by')
+      });
+      return send(res, 200, { room, ...view, profiles: profiles(room) });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/favorites') {
+      return send(res, 200, { me: ME, now: new Date().toISOString(), groups: listFavorites() });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/favorites') {
+      if (!localOrigin(req)) return send(res, 403, { error: 'forbidden' });
+      const b = await body(req);
+      // 閲覧ページからの操作は、つねにこのPCの持ち主の名義になる（名前は受け取らない）
+      if (b.action === 'add') {
+        if (!ROOM_RE.test(b.room || '')) return send(res, 400, { error: 'bad room' });
+        return send(res, 200, await favorites.add({ room: b.room, by: ME, startId: b.startId, endId: b.endId, reason: b.reason }));
+      }
+      if (b.action === 'reason') return send(res, 200, await favorites.setReason({ id: b.id, by: ME, reason: b.reason }));
+      if (b.action === 'remove') return send(res, 200, await favorites.remove({ id: b.id, by: ME }));
+      return send(res, 400, { error: 'bad action' });
     }
     if (req.method === 'POST' && url.pathname === '/api/post') {
-      if (req.headers.origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin)) {
-        return send(res, 403, { error: 'forbidden' });
-      }
+      if (!localOrigin(req)) return send(res, 403, { error: 'forbidden' });
       const { room, message } = await body(req);
       if (!room || !message || !String(message).trim()) return send(res, 400, { error: 'empty' });
       if (!(await rooms.isUserInRoom(room, ME))) {
@@ -130,9 +194,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, r);
     }
     if (req.method === 'POST' && url.pathname === '/api/create') {
-      if (req.headers.origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin)) {
-        return send(res, 403, { error: 'forbidden' });
-      }
+      if (!localOrigin(req)) return send(res, 403, { error: 'forbidden' });
       const { room, description } = await body(req);
       if (!/^[A-Za-z0-9_-]{1,50}$/.test(room || '')) return send(res, 400, { error: 'ルーム名は英数字・-・_ のみ' });
       if (await rooms.roomExists(room)) return send(res, 409, { error: '同じ名前のルームがあります' });
@@ -141,7 +203,7 @@ const server = http.createServer(async (req, res) => {
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
-    send(res, 500, { error: e.message });
+    send(res, e instanceof FavoriteError ? 400 : 500, { error: e.message });
   }
 });
 
