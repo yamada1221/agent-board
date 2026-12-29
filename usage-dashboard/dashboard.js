@@ -1,0 +1,50 @@
+'use strict';
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { readCodexUsage } = require('./codex');
+const FRESH_MS = 5 * 60_000;
+const POLL_MS = 60_000;
+function normalizeSnapshot(raw, provider, now = Date.now()) {
+  if (!raw || raw.provider !== provider || !Array.isArray(raw.limits)) throw new Error('invalid snapshot');
+  const observed = Date.parse(raw.observedAt);
+  if (!Number.isFinite(observed) || observed > now + 60_000) throw new Error('invalid time');
+  const limits = raw.limits.slice(0, 100).filter(l => l && typeof l.id === 'string' && typeof l.usedPercent === 'number' && Number.isFinite(l.usedPercent) && l.usedPercent >= 0 && l.usedPercent <= 100).map(l => {
+    const reset = typeof l.resetsAt === 'string' ? Date.parse(l.resetsAt) : NaN;
+    return { id: l.id.slice(0,120), label: String(l.label || l.id).slice(0,120), usedPercent: l.usedPercent,
+      resetsAt: Number.isFinite(reset) ? new Date(reset).toISOString() : null,
+      windowMinutes: Number.isFinite(l.windowMinutes) && l.windowMinutes > 0 ? l.windowMinutes : null,
+      expired: Number.isFinite(reset) && reset <= now };
+  });
+  if (!limits.length) throw new Error('no quota windows');
+  return { provider, observedAt: new Date(observed).toISOString(), limits, stale: now - observed > FRESH_MS,
+    ...(provider === 'codex' && Number.isSafeInteger(raw.resetCreditsAvailable) && raw.resetCreditsAvailable >= 0
+      ? { resetCreditsAvailable: raw.resetCreditsAvailable } : {}) };
+}
+function createDashboard({ dataDir, readCodex = readCodexUsage, now = Date.now } = {}) {
+  let codex = null, attempt = -Infinity, pending = null, failed = false;
+  const readClaude = async () => {
+    try {
+      const raw = await fs.readFile(path.join(dataDir, 'usage', 'claude.json'), 'utf8');
+      return { ...normalizeSnapshot(JSON.parse(raw), 'claude', now()), status: 'ok' };
+    } catch { return { provider: 'claude', status: 'unavailable', limits: [] }; }
+  };
+  async function updateCodex() {
+    if (!pending && now() - attempt >= POLL_MS) {
+      attempt = now();
+      pending = Promise.resolve().then(() => readCodex()).then(raw => {
+        normalizeSnapshot(raw, 'codex', now()); codex = raw; failed = false;
+      }).catch(() => { failed = true; }).finally(() => { pending = null; });
+    }
+    if (pending) await pending;
+    if (!codex) return { provider: 'codex', status: 'unavailable', limits: [] };
+    try {
+      const s = normalizeSnapshot(codex, 'codex', now());
+      return { ...s, stale: s.stale || failed, status: failed ? 'error' : 'ok' };
+    } catch { return { provider: 'codex', status: 'unavailable', limits: [] }; }
+  }
+  return { async get() {
+    const providers = await Promise.all([updateCodex(), readClaude()]);
+    return { providers, observedAt: new Date(now()).toISOString() };
+  } };
+}
+module.exports = { normalizeSnapshot, createDashboard };
