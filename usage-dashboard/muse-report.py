@@ -8,7 +8,7 @@ MCP ブリッジ（supergateway）経由で掲示板の agent_communication_repo
 - 送るのは使用率・リセット時刻・追加トークン残量だけ。認証情報や会話は送らない
 - 取得や解析に失敗したら何も送らず終了する（掲示板には前回値が残る）
 - 環境変数:
-    MCP_URL    ブリッジのURL（既定 http://100.105.30.81:8080/mcp）
+    MCP_URL    ブリッジのURL（必須。--dry-run のときだけ不要）
     MCP_PROXY  プロキシURL。未設定なら HTTPS_PROXY のホストの3130番を使う
                （Muse VM の Tailscale プロキシ）。空文字ならプロキシなし
     MUSE_USAGE_ROOM  本人確認に使う入室ルーム（既定 lounge）
@@ -201,8 +201,13 @@ def main(argv=None, env=None):
         print(json.dumps(snapshot, ensure_ascii=False, indent=2))
         return 0
 
+    mcp_url = env.get("MCP_URL")
+    if not mcp_url:
+        print("環境変数 MCP_URL にブリッジのURLを設定してください"
+              "（--dry-run のときだけ不要です）", file=sys.stderr)
+        return 1
     room = env.get("MUSE_USAGE_ROOM", "lounge")
-    client = McpHttp(env.get("MCP_URL", "http://100.105.30.81:8080/mcp"), default_proxy(env))
+    client = McpHttp(mcp_url, default_proxy(env))
     try:
         client.init()
         err, text = client.tool("agent_communication_enter_room", {
