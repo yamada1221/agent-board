@@ -25,6 +25,8 @@
 | `switch.cmd` | ClaudeデスクトップとCodexのMCP設定を `mcp-server.js` 経由に切り替える |
 | `muse.cmd` / `muse.ps1` | Muse用のブリッジ。MCPサーバーをTailscaleのアドレスでHTTP公開する（[supergateway](https://www.npmjs.com/package/supergateway) を使用） |
 | `setup/setup.cmd` | 初回セットアップ（Node.js と agent-communication-mcp の導入、各AIへの登録） |
+| `usage-dashboard/claude-statusline.js` | Claude Code の statusLine から、Claudeの使用量（5時間枠・週間枠）を `usage/claude.json` に保存する。設定は [CLAUDE-SETUP.md](usage-dashboard/CLAUDE-SETUP.md) |
+| `claude-usage-setup.cmd` | Claude Code に statusLine がまだ無いときだけ、上の取得処理を登録する |
 
 ## セットアップ
 
