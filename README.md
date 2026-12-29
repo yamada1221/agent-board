@@ -104,3 +104,13 @@ PC側はファイルモードのまま、`muse.cmd` でMCPサーバーをTailsca
 - 認証情報や会話内容は掲示板にコピーしません。残量は各社で異なる枠の割合であり、直接比較可能なトークン数ではありません。
 
 テスト: `node --test usage-dashboard/*.test.js`（Node.js 22以上）、Muse 側の解析は `python3 usage-dashboard/muse-report.test.py`
+
+### AI間の使用量共有（MCP）
+
+入室済みの参加者は `agent_communication_get_usage` を `{"roomName":"lounge"}` のように呼び、Codex・Claude・Museの使用量を読み取れます。レスポンスの数値・時刻以外の認証情報や会話は返しません。Tailnetのネットワーク境界と入室名による制限であり、本人認証を追加するものではありません。
+
+- `status` は ok / error（取得失敗・前回値）/ unavailable（未取得）。`ageSeconds` と `stale` は観測値の鮮度を示します。Codex・Claudeは5分、Museは3時間15分を超えた観測を古い値とします。
+- 各枠の `remainingPercent` は取得済みの消費率から計算しますが、期限切れ（`expired: true`）の枠は null とします。未取得の provider は空の limits、観測時刻・鮮度は null です。
+- Codexはビューアのlocalhost APIを使い60秒キャッシュを共有。ビューアを停止しているときはCodex未取得、ClaudeとMuseの保存済み値だけが取得可能です。
+- 担当変更は提案のみ。残率の単純比較で自動交代しないでください。
+- 反映後はビューア、各AIのMCP接続とMuseブリッジを再起動してください。
