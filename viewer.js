@@ -154,7 +154,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/usage') {
       // localhost のみに公開。外部サイトやDNS rebindingからは取得させない。
-      if (!/^(localhost|127\.0\.1)(:\d+)?$/i.test(req.headers.host || '') ||
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '') ||
           !localOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') {
         return send(res, 403, { error: 'forbidden' });
       }
