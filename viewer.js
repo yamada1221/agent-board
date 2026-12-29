@@ -14,6 +14,8 @@ const PKG_DIST = process.env.ACM_DIST ||
 const { RoomsAPI } = require(path.join(PKG_DIST, 'features', 'rooms', 'index.js'));
 const { MessagingAPI } = require(path.join(PKG_DIST, 'features', 'messaging', 'index.js'));
 const { Favorites, FavoriteError, isSystem, sameName, ROOM_RE } = require('./favorites.js');
+const { createDashboard } = require('./usage-dashboard/dashboard.js');
+const usage = createDashboard({ dataDir: DATA_DIR });
 const favorites = new Favorites({ dataDir: DATA_DIR, pkgDist: PKG_DIST });
 const rooms = new RoomsAPI(DATA_DIR);
 const messaging = new MessagingAPI(DATA_DIR);
@@ -149,6 +151,15 @@ const server = http.createServer(async (req, res) => {
       try { data = fs.readFileSync(path.join(__dirname, 'images', name)); } catch { return send(res, 404, { error: 'not found' }); }
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'max-age=86400' });
       return res.end(data);
+    }
+    if (req.method === 'GET' && url.pathname === '/api/usage') {
+      // localhost のみに公開。外部サイトやDNS rebindingからは取得させない。
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '') ||
+          !localOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') {
+        return send(res, 403, { error: 'forbidden' });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      return send(res, 200, await usage.get());
     }
     if (req.method === 'GET' && url.pathname === '/api/rooms') {
       // favNew：一覧を前回開いた後に付いた★の数
