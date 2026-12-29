@@ -5,10 +5,12 @@
 // ほかに次の2つを足している。
 // - get_messages の結果から system の通知（待機の開始・終了など）を除く
 // - お気に入り（★）のツール add_favorite / remove_favorite / list_favorites
+// - Muse の残り使用量を受け取るツール report_usage（usage/muse.json に保存）
 const fs = require('fs');
 const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Favorites, isSystem, sameName, MAX_REASON } = require('./favorites.js');
+const { saveMuseUsage, USAGE_TOOL } = require('./usage-dashboard/muse-usage.js');
 
 const OWNER = process.env.BOARD_NAME || 'yaoroz'; // このPCの持ち主。閲覧ページからだけ名乗れる
 
@@ -192,9 +194,23 @@ async function callFavoriteTool(tool, args, favorites, identity) {
   }
 }
 
+// ---- Muse の使用量 ----
+// Muse は別VMにいるため、使用量は Muse 側からこのツールで報告してもらう。
+// muse として入室済みの接続だけが報告でき、検証は muse-usage.js が厳密に行う。
+function callUsageTool(args, dataDir, identity) {
+  const a = args || {};
+  if (typeof a.roomName !== 'string' || !a.roomName) throw invalid('roomName を指定してください');
+  const name = identity.resolveName(a.roomName); // 未入室なら本体と同じエラーになる
+  if (!sameName(name, 'muse')) throw invalid('使用量の報告は muse として入室した接続だけができます');
+  const { roomName, ...snapshot } = a;
+  const r = saveMuseUsage(dataDir, snapshot);
+  return { success: true, written: r.written, observedAt: r.snapshot.observedAt };
+}
+
 function patchTools(dataDir) {
   const { ToolRegistry } = require(path.join(PKG_DIST, 'server', 'ToolRegistry.js'));
   const favorites = new Favorites({ dataDir, pkgDist: PKG_DIST });
+  const extraTools = [...FAVORITE_TOOLS, USAGE_TOOL];
   const registerAll = ToolRegistry.prototype.registerAll;
   ToolRegistry.prototype.registerAll = async function (server) {
     if (this.cloud) return registerAll.call(this, server); // クラウドモードの投稿は手元にないので対象外
@@ -205,19 +221,21 @@ function patchTools(dataDir) {
       if (method === 'tools/list') {
         return set.call(server, schema, async (...x) => {
           const r = await handler(...x);
-          return { ...r, tools: [...r.tools, ...FAVORITE_TOOLS] };
+          return { ...r, tools: [...r.tools, ...extraTools] };
         });
       }
       if (method === 'tools/call') {
         return set.call(server, schema, async (request, extra) => {
           const { name, arguments: args } = request.params;
-          const tool = FAVORITE_TOOLS.find(t => t.name === name);
+          const tool = extraTools.find(t => t.name === name);
           if (!tool) {
             const before = name === 'agent_communication_get_messages' && args && args.before;
             return readOptions.run({ before }, () => handler(request, extra));
           }
           try {
-            const result = await callFavoriteTool(tool, args, favorites, identity);
+            const result = tool === USAGE_TOOL
+              ? callUsageTool(args, dataDir, identity)
+              : await callFavoriteTool(tool, args, favorites, identity);
             return { content: [{ type: 'text', text: JSON.stringify(result) }] };
           } catch (e) {
             throw invalid(e.message);

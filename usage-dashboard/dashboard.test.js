@@ -38,3 +38,19 @@ test('deduplicates reads, retains last Codex result on failure and reads Claude 
   await fs.unlink(path.join(dir,'usage','claude.json'));
   assert.equal((await d.get()).providers[1].status,'unavailable');
 });
+test('reads Muse snapshot file independently, including additional tokens', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(),'board-usage-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  await fs.mkdir(path.join(dir,'usage'));
+  const clock=Date.now();
+  const muse = { ...snapshot('muse',clock), additionalTokensRemaining: 1_000_000_000 };
+  await fs.writeFile(path.join(dir,'usage','muse.json'),JSON.stringify(muse));
+  const d = createDashboard({dataDir:dir,now:()=>clock,readCodex:async()=>{throw Error('skip');}});
+  const r = await d.get();
+  assert.deepEqual(r.providers.map(p=>p.provider),['codex','claude','muse']);
+  assert.equal(r.providers[2].status,'ok');
+  assert.equal(r.providers[2].additionalTokensRemaining,1_000_000_000);
+  // 壊れたファイルや provider 違いは未取得（0%と解釈しない）
+  await fs.writeFile(path.join(dir,'usage','muse.json'),JSON.stringify(snapshot('claude',clock)));
+  assert.equal((await d.get()).providers[2].status,'unavailable');
+});
