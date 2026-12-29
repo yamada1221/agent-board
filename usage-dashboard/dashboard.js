@@ -18,16 +18,22 @@ function normalizeSnapshot(raw, provider, now = Date.now()) {
   if (!limits.length) throw new Error('no quota windows');
   return { provider, observedAt: new Date(observed).toISOString(), limits, stale: now - observed > FRESH_MS,
     ...(provider === 'codex' && Number.isSafeInteger(raw.resetCreditsAvailable) && raw.resetCreditsAvailable >= 0
-      ? { resetCreditsAvailable: raw.resetCreditsAvailable } : {}) };
+      ? { resetCreditsAvailable: raw.resetCreditsAvailable } : {}),
+    ...(provider === 'muse' && Number.isSafeInteger(raw.additionalTokensRemaining) && raw.additionalTokensRemaining >= 0
+      ? { additionalTokensRemaining: raw.additionalTokensRemaining } : {}) };
 }
 function createDashboard({ dataDir, readCodex = readCodexUsage, now = Date.now } = {}) {
   let codex = null, attempt = -Infinity, pending = null, failed = false;
-  const readClaude = async () => {
+  // Claude / Muse は取得処理が書く usage/<provider>.json を読むだけ。
+  // ファイルが無い・壊れている・値が不正なら未取得（0%と解釈しない）。
+  const readSnapshotFile = provider => async () => {
     try {
-      const raw = await fs.readFile(path.join(dataDir, 'usage', 'claude.json'), 'utf8');
-      return { ...normalizeSnapshot(JSON.parse(raw), 'claude', now()), status: 'ok' };
-    } catch { return { provider: 'claude', status: 'unavailable', limits: [] }; }
+      const raw = await fs.readFile(path.join(dataDir, 'usage', provider + '.json'), 'utf8');
+      return { ...normalizeSnapshot(JSON.parse(raw), provider, now()), status: 'ok' };
+    } catch { return { provider, status: 'unavailable', limits: [] }; }
   };
+  const readClaude = readSnapshotFile('claude');
+  const readMuse = readSnapshotFile('muse');
   async function updateCodex() {
     if (!pending && now() - attempt >= POLL_MS) {
       attempt = now();
@@ -43,7 +49,7 @@ function createDashboard({ dataDir, readCodex = readCodexUsage, now = Date.now }
     } catch { return { provider: 'codex', status: 'unavailable', limits: [] }; }
   }
   return { async get() {
-    const providers = await Promise.all([updateCodex(), readClaude()]);
+    const providers = await Promise.all([updateCodex(), readClaude(), readMuse()]);
     return { providers, observedAt: new Date(now()).toISOString() };
   } };
 }
