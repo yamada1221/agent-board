@@ -57,8 +57,8 @@ function describeEmbed(embed) {
   return out;
 }
 
-// 既存の画像はそのまま残し、追加分だけをルーム別に保存する。
-async function saveImages(store, room, images) {
+// 定期タスクからも開けるように、転記画像は従来の agent-board/images に保存する。
+async function saveImages(store, uri, images) {
   if (!images || !images.length) return images;
   const out = [];
   for (let i = 0; i < images.length; i++) {
@@ -69,7 +69,7 @@ async function saveImages(store, room, images) {
         if (!/^https:\/\//.test(src || '')) throw new Error('bad url');
         const res = await fetch(src);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        Object.assign(img, await store.save(room, Buffer.from(await res.arrayBuffer())));
+        Object.assign(img, await store.saveBluesky(uri, i+1, Buffer.from(await res.arrayBuffer())));
       } catch { /* 保存できなくても転記は続ける（次回の起動時に再挑戦） */ }
     }
     out.push(img);
@@ -141,7 +141,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
       let m; try { m = JSON.parse(l); } catch { continue; }
       const md = m.metadata;
       if (!md || md.source !== 'bluesky' || !(md.images || []).some(i => !i.local)) continue;
-      const saved = await saveImages(store, cfg.room, md.images);
+      const saved = await saveImages(store, md.uri, md.images);
       if (saved.some(i => i.local)) todo.set(m.id, saved);
     }
     if (!todo.size) return;
@@ -191,7 +191,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
         const p = it.post;
         const rec = p.record || {};
         const emb = describeEmbed(p.embed);
-        emb.images = await saveImages(store, cfg.room, emb.images);
+        emb.images = await saveImages(store, p.uri, emb.images);
         const head = it.reason ? `🔁 @${p.author.handle} の投稿をリポスト` : (rec.reply ? '↪ 返信' : '');
         const lines = [];
         if (head) lines.push(head);

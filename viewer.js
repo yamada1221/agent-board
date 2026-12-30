@@ -139,11 +139,6 @@ function body(req) {
   });
 }
 
-// ほかのサイトのページから書き込まれないようにする
-function localOrigin(req) {
-  return !req.headers.origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin);
-}
-
 function viewerRequest(req) {
   const host = req.headers.host || '';
   return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) &&
@@ -157,14 +152,14 @@ function send(res, code, obj) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  const url = new URL(req.url, 'http://localhost');
   try {
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8'));
     }
+    if (!viewerRequest(req)) return send(res, 403, { error:'forbidden' });
     if (req.method === 'GET' && (url.pathname.startsWith('/images/') || url.pathname.startsWith('/room-images/'))) {
-      if (!viewerRequest(req)) return send(res, 403, { error:'forbidden' });
       const image = await images.read(url.pathname);
       if (!image) return send(res, 404, { error:'not found' });
       res.writeHead(200, { 'Content-Type':image.type, 'X-Content-Type-Options':'nosniff',
@@ -172,11 +167,6 @@ const server = http.createServer(async (req, res) => {
       return res.end(image.bytes);
     }
     if (req.method === 'GET' && url.pathname === '/api/usage') {
-      // localhost のみに公開。外部サイトやDNS rebindingからは取得させない。
-      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '') ||
-          !localOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') {
-        return send(res, 403, { error: 'forbidden' });
-      }
       res.setHeader('Cache-Control', 'no-store');
       return send(res, 200, await usage.get());
     }
@@ -203,7 +193,6 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { me: ME, now: new Date().toISOString(), groups: listFavorites() });
     }
     if (req.method === 'POST' && url.pathname === '/api/favorites') {
-      if (!localOrigin(req)) return send(res, 403, { error: 'forbidden' });
       const b = await body(req);
       // 閲覧ページからの操作は、つねにこのPCの持ち主の名義になる（名前は受け取らない）
       if (b.action === 'add') {
@@ -216,7 +205,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/api/post') {
       const attached = /^multipart\/form-data\b/i.test(req.headers['content-type'] || '');
-      if (!localOrigin(req) || (attached && (!viewerRequest(req) || req.headers['x-board-images'] !== '1'))) {
+      if (attached && req.headers['x-board-images'] !== '1') {
         return send(res, 403, { error: 'forbidden' });
       }
       let post;
@@ -232,7 +221,6 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, r);
     }
     if (req.method === 'POST' && url.pathname === '/api/create') {
-      if (!localOrigin(req)) return send(res, 403, { error: 'forbidden' });
       const { room, description } = await body(req);
       if (!/^[A-Za-z0-9_-]{1,50}$/.test(room || '')) return send(res, 400, { error: 'ルーム名は英数字・-・_ のみ' });
       if (await rooms.roomExists(room)) return send(res, 409, { error: '同じ名前のルームがあります' });

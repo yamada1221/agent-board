@@ -26,6 +26,19 @@ function https(value) {
   return '';
 }
 
+const blueskyMedia = new Set(['https://cdn.bsky.app','https://video.bsky.app']);
+
+async function writeNew(file, bytes) {
+  const handle = await fs.open(file,'wx',0o600);
+  try {
+    try { await handle.writeFile(bytes); }
+    finally { await handle.close(); }
+  } catch (err) {
+    await fs.unlink(file).catch(()=>{});
+    throw err;
+  }
+}
+
 function createRoomImages({ dataDir, boardDir }) {
   const legacy = path.resolve(boardDir, 'images');
   const rooms = path.resolve(dataDir, 'rooms');
@@ -73,8 +86,8 @@ function createRoomImages({ dataDir, boardDir }) {
       if (!url || (!previews.has(url) && previews.size >= 16)) return false;
       if (!previews.has(url)) {
         const full = local || https(remote) || url;
-        const auto = !local && md.source === 'bluesky' && new URL(url).origin === 'https://cdn.bsky.app'
-          && new URL(full).origin === 'https://cdn.bsky.app';
+        const auto = !local && md.source === 'bluesky' && blueskyMedia.has(new URL(url).origin)
+          && blueskyMedia.has(new URL(full).origin);
         previews.set(url, {url, full, external: !local && !auto, alt:String(alt || '').slice(0,500)});
       }
       return true;
@@ -89,13 +102,13 @@ function createRoomImages({ dataDir, boardDir }) {
     }
     const lines = String(message.message || '').split(/\r?\n/).filter(line => {
       const marker = /^\s*画像\s*[:：]\s*(.+?)\s*$/.exec(line);
-      if (marker && add(marker[1].replace(/^["`]|["`]$/g,''))) return false;
-      const plain = line.trim();
-      if (/\.(?:jpe?g|png|gif|webp)(?:\?\S*)?$/i.test(plain) && /[\\/]/.test(plain) && add(plain)) return false;
-      for (const match of line.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)) add(match[2],match[1]);
-      for (const match of line.matchAll(/`([^`]+)`/g)) {
-        if (/[\\/]/.test(match[1])) add(match[1]);
+      if (marker) {
+        const ref = marker[1].replace(/^["`]|["`]$/g,'');
+        if (add(ref)) return !localUrl(room,ref);
       }
+      const plain = line.trim();
+      if (/[\\/]/.test(plain) && localUrl(room,plain)) add(plain);
+      for (const match of line.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)) add(match[2],match[1]);
       for (const match of line.matchAll(/(?:^|\s)(https:\/\/[^\s<>"`]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<>"`]*)?)(?=$|\s)/gi)) add(match[1]);
       return true;
     });
@@ -134,7 +147,7 @@ function createRoomImages({ dataDir, boardDir }) {
       if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1) return null;
       const bytes = await fs.readFile(file);
       const type = types[imageType(bytes)];
-      if (!type || type !== types[path.extname(name).slice(1).toLowerCase()]) return null;
+      if (!type) return null;
       return {type,bytes};
     } catch { return null; }
   }
@@ -147,10 +160,25 @@ function createRoomImages({ dataDir, boardDir }) {
     const {root,segments} = location(room,local);
     const dir = await directory(root,segments.slice(0,-1),true);
     const file = path.join(dir,segments.at(-1));
-    await fs.writeFile(file,bytes,{flag:'wx',mode:0o600});
+    await writeNew(file,bytes);
     return {local,path:file};
   }
-  return {read, save, present};
+  // Keep imports inside the directory available to the scheduled board reader.
+  async function saveBluesky(uri, index, bytes) {
+    const ext = imageType(bytes);
+    if (!ext || !Number.isSafeInteger(index) || index < 1) throw Error('invalid image');
+    const key = String(uri || '').split('/').pop().replace(/[^A-Za-z0-9_-]/g,'').slice(0,200) || randomUUID();
+    const local = key + '-' + index + '.' + ext;
+    const file = path.join(await directory(legacy,[],true),local);
+    try { await writeNew(file,bytes); }
+    catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      const existing = await read('/images/'+local);
+      if (!existing?.bytes.equals(bytes)) throw err;
+    }
+    return {local,path:file};
+  }
+  return {read, save, saveBluesky, present};
 }
 
 module.exports = { createRoomImages, MAX_BYTES, imageType, validRoom };

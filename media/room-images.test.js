@@ -51,7 +51,7 @@ test('unrecognized image lines remain visible, remote images require a click',as
   const {store} = await setup(t);
   const invalid = '画像: C:\\private\\doc.png\n画像: file:///secret.webp\n画像: ../out.png\n画像: これは説明文';
   const m = store.present('lounge',{message:invalid+'\n画像: https://example.org/demo.png'});
-  assert.equal(m.displayText,invalid);
+  assert.equal(m.displayText,invalid+'\n画像: https://example.org/demo.png');
   assert.equal(m.previews.length,1);
   assert.equal(m.previews[0].external,true);
   assert.equal(store.present('lounge',{message:'![x](javascript:alert)'}).previews.length,0);
@@ -126,6 +126,9 @@ test('real HTTP upload, room timeline, favorites, protected image response and t
   assert.match(messages[0].message,/^画像: /);
   const text = await fetch(base+'/api/post',{method:'POST',body:JSON.stringify({room:'lounge',message:'通常投稿'})});
   assert.equal(text.status,200);
+  for (const endpoint of ['/api/messages?room=lounge','/api/favorites']) {
+    assert.equal((await fetch(base+endpoint,{headers:{origin:'https://example.org'}})).status,403);
+  }
   const view = await (await fetch(base+'/api/messages?room=lounge')).json();
   assert.equal(view.messages[1].message,'通常投稿');
   assert.equal(view.messages[0].previews.length,1);
@@ -136,4 +139,50 @@ test('real HTTP upload, room timeline, favorites, protected image response and t
   const res = await fetch(base+image);
   assert.equal(res.headers.get('content-type'),'image/png');
   assert.deepEqual(Buffer.from(await res.arrayBuffer()),png);
+});
+
+test('Bluesky imports use the scheduled reader directory and retries reuse only identical files',async t=>{
+  const {store,boardDir} = await setup(t);
+  const uri = 'at://did:example/app.bsky.feed.post/post123';
+  const a = await store.saveBluesky(uri,1,png);
+  assert.equal(a.path,path.join(boardDir,'images','post123-1.png'));
+  assert.deepEqual(await store.saveBluesky(uri,1,png),a);
+  await assert.rejects(store.saveBluesky(uri,1,Buffer.concat([png,png])),{code:'EEXIST'});
+  assert.deepEqual(await fs.readFile(a.path),png);
+  assert.deepEqual(await fs.readdir(path.dirname(a.path)),[a.local]);
+  const preview = store.present('bluesky',{metadata:{source:'bluesky',images:[a]}});
+  assert.equal(preview.previews[0].url,'/images/post123-1.png');
+  await fs.rename(a.path,path.join(boardDir,'images','real.jpg'));
+  assert.deepEqual(await store.read('/images/real.jpg'),{type:'image/png',bytes:png});
+});
+
+test('ordinary paths remain visible and inline code does not create a preview',async t=>{
+  const {store} = await setup(t);
+  const message = 'images/logo.png\nコード `images/icon-128.png`\nhttps://example.org/logo.png';
+  const view = store.present('lounge',{message});
+  assert.equal(view.displayText,message);
+  assert.deepEqual(view.previews.map(p=>p.url),['/images/logo.png','https://example.org/logo.png']);
+});
+
+test('Bluesky video thumbnails only load automatically with trusted destinations',async t=>{
+  const {store} = await setup(t);
+  const thumb = 'https://video.bsky.app/feed/thumb.jpg';
+  const view = (source,full) => store.present('bluesky',{metadata:{source,images:[{thumb,full}]}}).previews[0];
+  assert.equal(view('bluesky',thumb).external,false);
+  assert.equal(view('other',thumb).external,true);
+  assert.equal(view('bluesky','https://example.org/image.jpg').external,true);
+});
+
+test('failed writes clean up partial files before returning',async t=>{
+  const {store,boardDir} = await setup(t);
+  const open = fs.open;
+  t.mock.method(fs,'open',async (...args)=>{
+    const handle = await open(...args);
+    return {close:()=>handle.close(),async writeFile(bytes) {
+      await handle.writeFile(bytes.subarray(0,5));
+      throw Error('disk full');
+    }};
+  });
+  await assert.rejects(store.saveBluesky('at://example/partial',1,png),/disk full/);
+  assert.deepEqual(await fs.readdir(path.join(boardDir,'images')),[]);
 });

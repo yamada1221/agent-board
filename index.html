@@ -189,8 +189,8 @@ function previews(m) {
   const items = (m.previews || []).map(i => {
     const title = esc(i.alt || '画像を拡大');
     if (i.external) {
-      const host = esc(new URL(i.url).hostname);
-      return `<button type="button" class="plain" data-preview="${esc(i.full)}" title="${title}">外部画像を表示（${host}）</button>`;
+      const host = esc(new URL(i.full).host);
+      return `<button type="button" class="plain" data-preview="${esc(i.full)}" title="${esc(i.full)}">外部画像を表示（${host}）</button>`;
     }
     return `<a href="${esc(i.full)}" data-preview="${esc(i.full)}" target="_blank" rel="noopener noreferrer" title="${title}"><img src="${esc(i.url)}" alt="${title}" referrerpolicy="no-referrer" loading="lazy"></a>`;
   }).join('');
