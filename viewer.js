@@ -20,6 +20,8 @@ const usage = createDashboard({ dataDir: DATA_DIR, refreshClaude: createClaudeRe
 const favorites = new Favorites({ dataDir: DATA_DIR, pkgDist: PKG_DIST });
 const rooms = new RoomsAPI(DATA_DIR);
 const messaging = new MessagingAPI(DATA_DIR);
+const { createSummon } = require(path.join(__dirname,'summon','service.js'));
+const summon = createSummon({ rooms, messaging, owner: ME, readRoom: room => favorites.room(room) });
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -140,7 +142,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
     if (req.method === 'GET' && url.pathname === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options':'DENY' });
       return res.end(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8'));
     }
     if (req.method === 'GET' && url.pathname.startsWith('/images/')) {
@@ -179,6 +181,11 @@ const server = http.createServer(async (req, res) => {
         favOnly: q('favOnly') === '1', by: q('by')
       });
       return send(res, 200, { room, ...view, profiles: profiles(room) });
+    }
+    if (url.pathname === '/api/summon') {
+      res.setHeader('Cache-Control', 'no-store');
+      const result = await summon(req, url, body);
+      return send(res, result.status, result.body);
     }
     if (req.method === 'GET' && url.pathname === '/api/favorites') {
       return send(res, 200, { me: ME, now: new Date().toISOString(), groups: listFavorites() });
