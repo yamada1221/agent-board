@@ -11,6 +11,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Favorites, isSystem, sameName, MAX_REASON } = require('./favorites.js');
 const { saveMuseUsage, USAGE_TOOL } = require('./usage-dashboard/muse-usage.js');
+const { createUsageReader, READ_USAGE_TOOL } = require('./usage-dashboard/read-usage.js');
 
 const OWNER = process.env.BOARD_NAME || 'yaoroz'; // このPCの持ち主。閲覧ページからだけ名乗れる
 
@@ -210,7 +211,8 @@ function callUsageTool(args, dataDir, identity) {
 function patchTools(dataDir) {
   const { ToolRegistry } = require(path.join(PKG_DIST, 'server', 'ToolRegistry.js'));
   const favorites = new Favorites({ dataDir, pkgDist: PKG_DIST });
-  const extraTools = [...FAVORITE_TOOLS, USAGE_TOOL];
+  const usageReader = createUsageReader({ dataDir });
+  const extraTools = [...FAVORITE_TOOLS, USAGE_TOOL, READ_USAGE_TOOL];
   const registerAll = ToolRegistry.prototype.registerAll;
   ToolRegistry.prototype.registerAll = async function (server) {
     if (this.cloud) return registerAll.call(this, server); // クラウドモードの投稿は手元にないので対象外
@@ -235,7 +237,9 @@ function patchTools(dataDir) {
           try {
             const result = tool === USAGE_TOOL
               ? callUsageTool(args, dataDir, identity)
-              : await callFavoriteTool(tool, args, favorites, identity);
+              : tool === READ_USAGE_TOOL
+                ? await usageReader(args, identity)
+                : await callFavoriteTool(tool, args, favorites, identity);
             return { content: [{ type: 'text', text: JSON.stringify(result) }] };
           } catch (e) {
             throw invalid(e.message);

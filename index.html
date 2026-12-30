@@ -525,10 +525,10 @@ async function refreshUsage() {
         const bar = l.expired ? '' : `<div class="usage-track" role="progressbar" aria-label="残り使用量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"><span class="${value <= 20 ? 'low' : value <= 50 ? 'mid' : ''}" style="width:${value}%"></span></div>`;
         return `<div class="usage-slot"><div class="usage-line"><span>${esc(l.label)}</span><strong>${label}</strong></div>${bar}<div class="usage-meta">リセット：${esc(usageDate(l.resetsAt))}</div></div>`;
       }).join('');
-      const status = p.status === 'unavailable' ? (p.provider === 'claude' ? '未取得（Free・未設定を含む）' : p.provider === 'muse' ? '未取得（Museからの報告待ち）' : '未取得（CLI・認証を確認）') : p.status === 'error' ? '更新失敗・前回値' : p.stale ? '前回値（5分以上経過）' : '取得済み';
+      const status = p.status === 'unavailable' ? (p.provider === 'claude' ? '未取得（ターミナル版Claude Codeの導入とログインを確認）' : p.provider === 'muse' ? '未取得（Museからの報告待ち）' : '未取得（CLI・認証を確認）') : p.status === 'error' ? '更新失敗・前回値' : p.stale ? '前回値（5分以上経過）' : '取得済み';
       return `<section class="usage-card"><h3>${name}</h3><div class="usage-meta">${esc(status)}</div>${limits}${p.resetCreditsAvailable == null ? '' : '<div class="usage-meta">利用枠リセット権：残り ' + p.resetCreditsAvailable + '回</div>'}${p.additionalTokensRemaining == null ? '' : '<div class="usage-meta">追加トークン残り：' + p.additionalTokensRemaining.toLocaleString('ja-JP') + '</div>'}<div class="usage-meta">${p.observedAt ? '取得：' + esc(usageDate(p.observedAt)) : ''}</div></section>`;
     }).join('');
-    $('usageStatus').textContent = '確認：' + usageDate(r.observedAt) + '（Codexは60秒キャッシュ）';
+    $('usageStatus').textContent = '確認：' + usageDate(r.observedAt) + '（Codex・Claudeは60秒キャッシュ）';
   } catch { $('usageStatus').textContent = '取得失敗。表示中の値は参考値です。'; }
   finally { usageLoading = false; $('usageRefresh').disabled = false; }
 }

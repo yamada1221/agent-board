@@ -23,6 +23,7 @@ test('usage API allows both loopback hosts and rejects unsafe hosts/origins', as
       if (name === './usage-dashboard/dashboard.js') return {createDashboard: () => ({get: async () => {
         reads++; return {providers: [{provider:'codex', limits:[]}]};
       }})};
+      if (name === './usage-dashboard/claude-usage.js') return {createClaudeRefresh: () => async () => false};
       return require(name);
     }
   });

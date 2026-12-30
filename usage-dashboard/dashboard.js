@@ -22,7 +22,8 @@ function normalizeSnapshot(raw, provider, now = Date.now()) {
     ...(provider === 'muse' && Number.isSafeInteger(raw.additionalTokensRemaining) && raw.additionalTokensRemaining >= 0
       ? { additionalTokensRemaining: raw.additionalTokensRemaining } : {}) };
 }
-function createDashboard({ dataDir, readCodex = readCodexUsage, now = Date.now } = {}) {
+// refreshClaude: Claude の使用量を取得して usage/claude.json に保存する関数（省略時は保存済みの値を読むだけ）
+function createDashboard({ dataDir, readCodex = readCodexUsage, refreshClaude, now = Date.now } = {}) {
   let codex = null, attempt = -Infinity, pending = null, failed = false;
   // Claude / Muse は取得処理が書く usage/<provider>.json を読むだけ。
   // ファイルが無い・壊れている・値が不正なら未取得（0%と解釈しない）。
@@ -32,7 +33,18 @@ function createDashboard({ dataDir, readCodex = readCodexUsage, now = Date.now }
       return { ...normalizeSnapshot(JSON.parse(raw), provider, now()), status: 'ok' };
     } catch { return { provider, status: 'unavailable', limits: [] }; }
   };
-  const readClaude = readSnapshotFile('claude');
+  const readClaudeFile = readSnapshotFile('claude');
+  let claudeAttempt = -Infinity, claudePending = null, claudeFailed = false;
+  async function readClaude() {
+    if (refreshClaude && !claudePending && now() - claudeAttempt >= POLL_MS) {
+      claudeAttempt = now();
+      claudePending = Promise.resolve().then(refreshClaude).then(() => { claudeFailed = false; })
+        .catch(() => { claudeFailed = true; }).finally(() => { claudePending = null; });
+    }
+    if (claudePending) await claudePending;
+    const s = await readClaudeFile();
+    return claudeFailed && s.status === 'ok' ? { ...s, status: 'error', stale: true } : s;
+  }
   const readMuse = readSnapshotFile('muse');
   async function updateCodex() {
     if (!pending && now() - attempt >= POLL_MS) {
