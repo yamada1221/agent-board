@@ -9,17 +9,31 @@ const http = require('node:http');
 // Exercise the actual viewer /api/usage handler with mocked board/collector
 // dependencies; no account login, real usage request or board data access.
 test('usage API allows both loopback hosts and rejects unsafe hosts/origins', async t => {
-  let handler, reads = 0;
+  let handler, start, poll, reads = 0, writes = 0, fail = false;
   const source = fs.readFileSync(path.join(__dirname, '..', 'viewer.js'), 'utf8');
   vm.runInNewContext(source, {
-    URL, process, console, __dirname: path.join(__dirname, '..'),
+    URL, process: {env: {BOARD_NO_BLUESKY:'1', BOARD_NO_OPEN:'1'}}, console: {log(){}},
+    setInterval(fn, ms) {
+      assert.equal(ms, 300000);
+      poll = fn;
+      return {unref(){}};
+    },
+    __dirname: path.join(__dirname, '..'),
     require(name) {
       if (name === 'http') return {createServer(fn) {
-        handler = fn; return {listen() {}, on() {}};
+        handler = fn; return {listen(port,host,fn) { start = fn; }, on() {}};
       }};
       if (name.endsWith(path.join('features', 'rooms', 'index.js'))) return {RoomsAPI: class {}};
       if (name.endsWith(path.join('features', 'messaging', 'index.js'))) return {MessagingAPI: class {}};
       if (name === './favorites.js') return {Favorites: class {}, FavoriteError: class extends Error {}};
+      if (name === './usage-dashboard/history.js') return {
+        SAMPLE_MS: require('./history').SAMPLE_MS,
+        createHistory: () => async (_, include) => {
+          writes++;
+          if (fail) throw Error('disk error');
+          return include ? [] : undefined;
+        }
+      };
       if (name === './usage-dashboard/dashboard.js') return {createDashboard: () => ({get: async () => {
         reads++; return {providers: [{provider:'codex', limits:[]}]};
       }})};
@@ -30,8 +44,8 @@ test('usage API allows both loopback hosts and rejects unsafe hosts/origins', as
   const server = http.createServer(handler);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const request = headers => new Promise((resolve, reject) => {
-    http.get({hostname:'127.0.0.1', port:server.address().port, path:'/api/usage', headers}, res => {
+  const request = (headers, path = '/api/usage') => new Promise((resolve, reject) => {
+    http.get({hostname:'127.0.0.1', port:server.address().port, path, headers}, res => {
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => resolve({status:res.statusCode, headers:res.headers, data:JSON.parse(data)}));
@@ -42,6 +56,7 @@ test('usage API allows both loopback hosts and rejects unsafe hosts/origins', as
     assert.equal(r.status,200,host);
     assert.equal(r.headers['cache-control'],'no-store');
     assert.equal(r.data.providers[0].provider,'codex');
+    assert.equal(r.data.history, undefined);
   }
   for (const headers of [
     {host:'127.0.1:8787'},
@@ -50,5 +65,18 @@ test('usage API allows both loopback hosts and rejects unsafe hosts/origins', as
     {host:'localhost:8787', origin:'https://evil.example'},
     {host:'127.0.0.1:8787','sec-fetch-site':'cross-site'}
   ]) assert.equal((await request(headers)).status,403,JSON.stringify(headers));
-  assert.equal(reads,2);
+  const history = '/api/usage?history=1';
+  assert.equal((await request({host:'localhost:8787', origin:'https://evil.example'}, history)).status,403);
+  assert.deepEqual((await request({host:'localhost:8787'}, history)).data.history, []);
+  assert.equal(reads,3);
+  assert.equal(writes,3);
+  fail = true;
+  const degraded = await request({host:'localhost:8787'}, history);
+  assert.equal(degraded.data.historyError,true);
+  assert.equal(degraded.data.providers[0].provider,'codex');
+  assert.equal(poll,undefined);
+  start();
+  await poll();
+  assert.equal(reads,6);
+  assert.equal(writes,6);
 });

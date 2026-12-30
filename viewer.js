@@ -14,9 +14,22 @@ const PKG_DIST = process.env.ACM_DIST ||
 const { RoomsAPI } = require(path.join(PKG_DIST, 'features', 'rooms', 'index.js'));
 const { MessagingAPI } = require(path.join(PKG_DIST, 'features', 'messaging', 'index.js'));
 const { Favorites, FavoriteError, isSystem, sameName, ROOM_RE } = require('./favorites.js');
-const { createDashboard } = require('./usage-dashboard/dashboard.js');
+const { createHistory, SAMPLE_MS } = require('./usage-dashboard/history.js');
+const { createDashboard, CLAUDE_OFFER } = require('./usage-dashboard/dashboard.js');
 const { createClaudeRefresh } = require('./usage-dashboard/claude-usage.js');
 const usage = createDashboard({ dataDir: DATA_DIR, refreshClaude: createClaudeRefresh({ dataDir: DATA_DIR }) });
+const saveHistory = createHistory(DATA_DIR);
+async function sampleUsage(includeHistory = false) {
+  const snapshot = await usage.get();
+  try {
+    const history = await saveHistory(snapshot, includeHistory);
+    if (includeHistory) return { ...snapshot, history, claudeOffer: CLAUDE_OFFER };
+  } catch {
+    // Recording problems must not break current quotas or the MCP reader.
+    if (includeHistory) return { ...snapshot, historyError: true, claudeOffer: CLAUDE_OFFER };
+  }
+  return snapshot;
+}
 const favorites = new Favorites({ dataDir: DATA_DIR, pkgDist: PKG_DIST });
 const rooms = new RoomsAPI(DATA_DIR);
 const messaging = new MessagingAPI(DATA_DIR);
@@ -160,7 +173,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 403, { error: 'forbidden' });
       }
       res.setHeader('Cache-Control', 'no-store');
-      return send(res, 200, await usage.get());
+      return send(res, 200, await sampleUsage(url.searchParams.get('history') === '1'));
     }
     if (req.method === 'GET' && url.pathname === '/api/rooms') {
       // favNew：一覧を前回開いた後に付いた★の数
@@ -222,6 +235,11 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   const url = `http://localhost:${PORT}/`;
   console.log(`AI掲示板: ${url}  (このウィンドウを閉じると止まります)`);
+  if (!process.env.BOARD_NO_USAGE_POLL) {
+    const poll = () => sampleUsage().catch(() => {});
+    poll();
+    setInterval(poll, SAMPLE_MS).unref();
+  }
   if (!process.env.BOARD_NO_BLUESKY) {
     require('./bluesky.js').startBluesky({ boardDir: __dirname, rooms, messaging });
   }
