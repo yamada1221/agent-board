@@ -47,7 +47,7 @@ test('only infer a reset from observations on both sides, even over New Year in 
 test('schedule edits and unexplained decreases are not treated as scheduled resets', () => {
   assert.deepEqual(changes([[1,25,10],[2,30,12],[13,30,null]]),[]);
   assert.deepEqual(changes([[1,25,10],[2,0,10],[3,20,null],[4,17,null]]).map(e=>e.kind),['recovery','recovery']);
-  assert.equal(changes([[1,25,10],[15,32,22]])[0].at,10);
+  assert.deepEqual(changes([[1,25,10],[15,32,22]]),[]);
   assert.equal(changes([[1,25,10],[15,0,null]])[0].at,10);
 });
 test('separate providers, durations, repeated Muse reports and rolling retention', async t => {
@@ -72,9 +72,32 @@ test('invalid history is not overwritten', async t => {
 test('Claude offer follows observation time, leaves quota intact and never affects other providers', () => {
   const start = Date.parse('2026-12-22T04:00:00+09:00'), end = Date.parse('2027-01-04T09:00:00+09:00');
   for (const time of [start-1,start,end-1,end]) {
-    const r = formatUsage(sample(time,60,null,'claude'),time+1);
-    assert.equal(r.providers[1].promotion?.usageMultiplier, time>=start && time<end ? 2 : undefined);
+    const r = formatUsage(sample(time,60,null,'claude'),time);
+    assert.equal(r.providers[1].promotion?.consumptionRate, time>=start && time<end ? 0.5 : undefined);
     assert.equal(r.providers[1].limits[0].remainingPercent,40);
     assert.equal(sample(time).providers[0].promotion,undefined);
   }
+});
+
+test('expired offers disappear from the MCP response even with a cached value', () => {
+  const end = Date.parse('2027-01-04T09:00:00+09:00');
+  const p = formatUsage(sample(end-1000,60,null,'claude'),end).providers[1];
+  assert.equal(p.promotion,undefined);
+  assert.equal(p.limits[0].remainingPercent,40);
+});
+test('schedule drift, a long gap and small oscillations do not manufacture exact reset times', async t => {
+  const H=3600000;
+  assert.deepEqual(changes([[t0,0,t0+5*H],[t0+13*H,0,t0+18*H]],300),[]);
+  assert.deepEqual(changes([[t0,40,t0+H],[t0+1.1*H,42,t0+3*H]],300),[]);
+  assert.deepEqual(changes([[1,41,null],[2,40,null],[3,41,null],[4,40,null]],300),[]);
+  assert.equal(changes([[1,1,null],[2,0,null]],300)[0].kind,'recovery');
+  const save = createHistory(await temp(t));
+  await save(sample(t0,60,t0+3*H));
+  const [s] = await save(sample(t0+22*H,20,t0+24*H),true);
+  assert.deepEqual(s.events,[{kind:'interval',from:t0,to:t0+22*H,at:t0+22*H,before:60,after:20}]);
+});
+test('old Claude snapshots cannot introduce a next-year reset into history', async t => {
+  const save = createHistory(await temp(t));
+  const [s] = await save(sample(t0,87,t0+365*86400000,'claude'),true);
+  assert.deepEqual(s.points,[[t0,87,null]]);
 });

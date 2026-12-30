@@ -4,7 +4,7 @@ const PROVIDERS = ['codex', 'claude', 'muse'];
 const STALE_SECONDS = { codex: 300, claude: 300, muse: 11700 };
 const READ_USAGE_TOOL = {
   name: 'agent_communication_get_usage',
-  description: '入室済み参加者が全AIの残り使用量・リセット時刻・観測時刻・鮮度を読み取る。未取得・期限切れの残率は不明（null）。担当切替は提案のみ。モデル呼び出しはしない。',
+  description: '入室済み参加者が全AIの残り使用量・リセット時刻・観測時刻・鮮度を読み取る。未取得・期限切れの残率は不明（null）。Claudeのpromotion.consumptionRateは対象プランの新しい消費の計上率（0.5なら半分）。remainingPercentは補正不要。担当切替は提案のみ。モデル呼び出しはしない。',
   inputSchema: {type:'object', properties:{roomName:{type:'string',description:'入室済みルーム名'}},required:['roomName'],additionalProperties:false}
 };
 function invalid(message) { return Object.assign(new Error(message), {code:-32602}); }

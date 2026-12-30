@@ -114,6 +114,7 @@
   #usageLegend { display: flex; flex-wrap: wrap; gap: 10px; }
   #usageLegend span { display: flex; align-items: center; gap: 5px; }
   .reset-key::before { content:''; width: 16px; border-top: 2px dashed var(--codex); }
+  .interval-key::before { content:''; width: 16px; height: 10px; background: var(--codex); opacity: .3; }
   .recovery-key::before { content:''; padding: 4px; border-radius: 50%; background: var(--other); }
   .promo-key::before { content:''; width: 14px; height: 10px; background: var(--goldline); opacity: .45; }
   .offer { background: color-mix(in srgb, var(--goldline) 16%, transparent); font-size: 12px; padding: 3px 6px; border-radius: 4px; display: inline-block; }
@@ -543,6 +544,9 @@ const percent = n => Number(n.toFixed(2)) + '%';
 let usageData;
 const seriesKey = s => JSON.stringify([s.provider, s.id, s.windowMinutes]);
 
+function resetTime(e) {
+  return e.kind === 'scheduled' ? usageDate(e.at) : usageDate(e.from) + ' ～ ' + usageDate(e.to);
+}
 function drawTrend() {
   if (!usageData) return;
   const { history = [], observedAt, claudeOffer, historyError } = usageData;
@@ -590,11 +594,16 @@ function drawTrend() {
   parts.push(`<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`);
   for (const e of events) {
     if (e.kind === 'scheduled') parts.push(`<path d="M${x(e.at)} 12V140" stroke="var(--codex)" stroke-width="1.5" stroke-dasharray="4 3"/>`);
+    else if (e.kind === 'interval') {
+      const a = x(Math.max(start,e.from));
+      parts.push(`<rect x="${a}" y="12" width="${x(e.to)-a}" height="128" fill="var(--codex)" opacity=".15"/>`);
+    }
     else parts.push(`<circle cx="${x(e.at)}" cy="${y(e.after)}" r="3" fill="var(--other)"/>`);
   }
   plot.innerHTML = `<svg viewBox="0 0 ${w} 170" width="100%" aria-hidden="true">${parts.join('')}<circle id="usageCursor" r="4.5" fill="var(--accent)" stroke="var(--panel)" stroke-width="2" visibility="hidden"/></svg>`;
   $('usageLegend').innerHTML = [
     events.some(e=>e.kind==='scheduled') ? '<span class="reset-key">リセット推定</span>' : '',
+    events.some(e=>e.kind==='interval') ? '<span class="interval-key">リセット推定区間</span>' : '',
     events.some(e=>e.kind==='recovery') ? '<span class="recovery-key">残量回復</span>' : '',
     promo ? '<span class="promo-key">2倍期間（対象プランの消費は半分）</span>' : ''
   ].join('');
@@ -602,8 +611,7 @@ function drawTrend() {
   $('usageNoEvents').hidden = !!events.length || !points.length;
   if (events.length) {
     $('usageEvents').innerHTML = `<summary>リセット・回復履歴（${events.length}件）</summary>` +
-      events.reverse().map(e => `<div>${e.kind === 'scheduled' ? 'リセット推定 ' + usageDate(e.at) :
-        '残量回復 ' + usageDate(e.from) + ' ～ ' + usageDate(e.to)}　使用率 ${percent(e.before)} → ${percent(e.after)}</div>`).join('');
+      events.reverse().map(e => `<div>${e.kind === 'recovery' ? '残量回復' : 'リセット推定'} ${resetTime(e)}　使用率 ${percent(e.before)} → ${percent(e.after)}</div>`).join('');
   }
   if (!points.length) return;
   let index = points.length - 1;
@@ -661,9 +669,9 @@ async function refreshUsage() {
         const value = Number((100 - l.usedPercent).toFixed(2));
         const label = l.expired ? '更新待ち' : '残り ' + value + '%';
         const series = r.history?.find(s => s.provider === p.provider && s.id === l.id && s.windowMinutes === l.windowMinutes);
-        const last = series?.events.findLast(e => e.kind === 'scheduled');
+        const last = series?.events.findLast(e => e.kind === 'scheduled' || e.kind === 'interval');
         const bar = l.expired ? '' : `<div class="usage-track" role="progressbar" aria-label="残り使用量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"><span class="${value <= 20 ? 'low' : value <= 50 ? 'mid' : ''}" style="width:${value}%"></span></div>`;
-        return `<div class="usage-slot"><div class="usage-line"><span>${esc(l.label)}</span><strong>${label}</strong></div>${bar}<div class="usage-meta">${l.expired ? '前回の予定' : '次回予定'}　${esc(usageDate(l.resetsAt))}</div>${last ? '<div class="usage-meta">前回（推定）　' + usageDate(last.at) + '</div>' : ''}</div>`;
+        return `<div class="usage-slot"><div class="usage-line"><span>${esc(l.label)}</span><strong>${label}</strong></div>${bar}<div class="usage-meta">${l.expired ? '前回の予定' : '次回予定'}　${esc(usageDate(l.resetsAt))}</div>${last ? '<div class="usage-meta">観測したリセット（推定）　' + resetTime(last) + '</div>' : ''}</div>`;
       }).join('');
       const status = p.status === 'unavailable' ? (p.provider === 'claude' ? '未取得（ターミナル版Claude Codeの導入とログインを確認）' : p.provider === 'muse' ? '未取得（Museからの報告待ち）' : '未取得（CLI・認証を確認）') : p.status === 'error' ? '更新失敗・前回値' : p.stale ? '前回値（5分以上経過）' : '取得済み';
       const offer = p.provider === 'claude' && Date.parse(r.observedAt) >= Date.parse(r.claudeOffer?.start) && Date.parse(r.observedAt) < Date.parse(r.claudeOffer?.end);

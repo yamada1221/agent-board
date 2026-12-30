@@ -7,15 +7,21 @@ const RETAIN_MS = 30 * 86400_000;
 
 // Points are [observed time in ms, used %, next reset time in ms or null].
 // Never treat the passage of time alone as evidence of a reset.
-function changes(points) {
+function changes(points, windowMinutes) {
   const events = [];
   for (let i = 1; i < points.length; i++) {
     const [from, before, scheduled] = points[i - 1];
-    const [to, after, next] = points[i];
-    if (scheduled != null && from < scheduled && scheduled <= to && (next > to || after < before)) {
+    const [to, after] = points[i];
+    // A schedule rolling forward alone cannot establish a reset.
+    if (after >= before) continue;
+    const crossed = scheduled != null && from < scheduled && scheduled <= to;
+    if (crossed && windowMinutes > 0 && to - from >= windowMinutes * 60_000) {
+      // Several quota periods may have elapsed. Do not draw a line at the first deadline.
+      events.push({ kind: 'interval', at: to, from, to, before, after });
+    } else if (crossed) {
       events.push({ kind: 'scheduled', at: scheduled, from, to, before, after });
-    } else if (after < before) {
-      // A correction, rolling quota or manual reset can all reduce usage.
+    } else if (before - after > 1 || after === 0) {
+      // Keep small fluctuations in the raw graph without listing each as a recovery.
       events.push({ kind: 'recovery', at: to, from, to, before, after });
     }
   }
@@ -97,7 +103,7 @@ function createHistory(dataDir) {
         throw e;
       }
     }
-    return includeHistory ? series.map(s => ({...s, points: s.points.slice(), events: changes(s.points)})) : undefined;
+    return includeHistory ? series.map(s => ({...s, points: s.points.slice(), events: changes(s.points, s.windowMinutes)})) : undefined;
   }
   return (snapshot, includeHistory = false) => {
     const job = pending.then(() => update(snapshot, includeHistory));

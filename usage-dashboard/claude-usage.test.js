@@ -25,7 +25,7 @@ test('モデル別の枠と、リセット時刻が無い枠', () => {
 });
 test('年またぎ・時刻だけ・12時・読めない表記', () => {
   assert.equal(parseReset('Jan 2, 5am (Asia/Tokyo)', Date.parse('2026-12-30T00:00:00Z')), '2027-01-01T20:00:00.000Z');
-  assert.equal(parseReset('Dec 31, 11:30pm (Asia/Tokyo)', Date.parse('2026-12-31T16:00:00Z')), '2027-12-31T14:30:00.000Z');
+  assert.equal(parseReset('Dec 31, 11:30pm (Asia/Tokyo)', Date.parse('2026-12-31T16:00:00Z')), null);
   assert.equal(parseReset('12:05am (Asia/Tokyo)', NOW), '2026-12-30T15:05:00.000Z');
   assert.equal(parseReset('12pm (UTC)', NOW), '2026-12-30T12:00:00.000Z');
   assert.equal(parseReset('tomorrow', NOW), null);
@@ -60,4 +60,13 @@ test('実行ファイルの場所', () => {
   assert.equal(findClaude({ env: {}, home: '/h', platform: 'win32', exists: () => true }), path.join('/h', '.local', 'bin', 'claude.exe'));
   assert.equal(findClaude({ env: { CLAUDE_BIN: '/x/claude' }, exists: () => true }), '/x/claude');
   assert.equal(findClaude({ env: {}, home: '/h', exists: () => false }), null);
+});
+
+test('古い表示が11分経過しても翌年や翌日の予定にしない', () => {
+  const at = Date.parse('2026-12-29T21:31:00Z');
+  for (const text of ['Dec 30, 6:20am','6:20am']) {
+    assert.equal(parseUsageText('Current session: 87% used · resets '+text+' (Asia/Tokyo)',at)[0].resetsAt,null);
+  }
+  assert.equal(parseUsageText('Current session: 0% used · resets Jan 1, 2am (Asia/Tokyo)',
+    Date.parse('2026-12-31T14:00:00Z'))[0].resetsAt,'2026-12-31T17:00:00.000Z');
 });
