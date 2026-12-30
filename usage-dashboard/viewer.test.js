@@ -6,9 +6,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const http = require('node:http');
 
-// Exercise the actual viewer /api/usage handler with mocked board/collector
+// Exercise the actual viewer HTTP handler with mocked board/collector
 // dependencies; no account login, real usage request or board data access.
-test('usage API allows both loopback hosts and rejects unsafe hosts/origins', async t => {
+test('viewer handles HTTP requests and restricts usage access to local clients', async t => {
   let handler, start, poll, reads = 0, writes = 0, fail = false;
   const source = fs.readFileSync(path.join(__dirname, '..', 'viewer.js'), 'utf8');
   vm.runInNewContext(source, {
@@ -46,11 +46,21 @@ test('usage API allows both loopback hosts and rejects unsafe hosts/origins', as
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const request = (headers, path = '/api/usage') => new Promise((resolve, reject) => {
-    http.get({hostname:'127.0.0.1', port:server.address().port, path, headers}, res => {
+    http.get({hostname:'127.0.0.1', port:server.address().port, path, headers, signal:AbortSignal.timeout(5000)}, res => {
       let data = '';
+      res.setEncoding('utf8');
       res.on('data', chunk => data += chunk);
-      res.on('end', () => resolve({status:res.statusCode, headers:res.headers, data:JSON.parse(data)}));
+      res.on('end', () => {
+        const json = res.headers['content-type']?.startsWith('application/json');
+        resolve({status:res.statusCode, headers:res.headers, data:json ? JSON.parse(data) : data});
+      });
     }).on('error', reject);
+  });
+  await t.test('invalid URL returns 400 and the same server still serves the viewer', async () => {
+    assert.equal((await request({}, '//')).status, 400);
+    const page = await request({}, '/');
+    assert.equal(page.status, 200);
+    assert.match(page.headers['content-type'], /^text\/html/);
   });
   for (const host of ['localhost:8787','127.0.0.1:8787']) {
     const r = await request({host, origin:'http://' + host, 'sec-fetch-site':'same-origin'});
