@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const {createRoomImages} = require('./media/room-images');
 
 const API = 'https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed';
 const DEFAULTS = {
@@ -56,13 +57,9 @@ function describeEmbed(embed) {
   return out;
 }
 
-// 画像を agent-board\images に保存する（Web画面の表示用・AIが開く用）
-const IMAGE_EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
-
-async function saveImages(imagesDir, uri, images) {
+// 定期タスクからも開けるように、転記画像は従来の agent-board/images に保存する。
+async function saveImages(store, uri, images) {
   if (!images || !images.length) return images;
-  fs.mkdirSync(imagesDir, { recursive: true });
-  const rkey = String(uri || '').split('/').pop().replace(/[^A-Za-z0-9_-]/g, '') || crypto.randomUUID();
   const out = [];
   for (let i = 0; i < images.length; i++) {
     const img = Object.assign({}, images[i]);
@@ -72,11 +69,7 @@ async function saveImages(imagesDir, uri, images) {
         if (!/^https:\/\//.test(src || '')) throw new Error('bad url');
         const res = await fetch(src);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const type = (res.headers.get('content-type') || '').split(';')[0].trim();
-        const name = `${rkey}-${i + 1}${IMAGE_EXT[type] || '.jpg'}`;
-        fs.writeFileSync(path.join(imagesDir, name), Buffer.from(await res.arrayBuffer()));
-        img.local = name;
-        img.path = path.join(imagesDir, name);
+        Object.assign(img, await store.saveBluesky(uri, i+1, Buffer.from(await res.arrayBuffer())));
       } catch { /* 保存できなくても転記は続ける（次回の起動時に再挑戦） */ }
     }
     out.push(img);
@@ -90,7 +83,6 @@ function imageLines(images) {
 }
 
 function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
-  const imagesDir = path.join(boardDir, 'images');
   const cfgFile = path.join(boardDir, 'bluesky.json');
   const stateFile = path.join(boardDir, 'bluesky-state.json');
   if (!fs.existsSync(cfgFile)) fs.writeFileSync(cfgFile, JSON.stringify(DEFAULTS, null, 2), 'utf8');
@@ -103,6 +95,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
   const status = { actor: cfg.actor, room: cfg.room, lastCheck: null, lastError: null, posted: 0 };
 
   const service = messaging.messageService;
+  const store = createRoomImages({boardDir, dataDir:service.storage.dataDir});
   const toIso = (t) => { const d = new Date(t); return isNaN(d) ? new Date().toISOString() : d.toISOString(); };
 
   async function saveAtPostTime(data) {
@@ -148,7 +141,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
       let m; try { m = JSON.parse(l); } catch { continue; }
       const md = m.metadata;
       if (!md || md.source !== 'bluesky' || !(md.images || []).some(i => !i.local)) continue;
-      const saved = await saveImages(imagesDir, md.uri, md.images);
+      const saved = await saveImages(store, md.uri, md.images);
       if (saved.some(i => i.local)) todo.set(m.id, saved);
     }
     if (!todo.size) return;
@@ -198,7 +191,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
         const p = it.post;
         const rec = p.record || {};
         const emb = describeEmbed(p.embed);
-        emb.images = await saveImages(imagesDir, p.uri, emb.images);
+        emb.images = await saveImages(store, p.uri, emb.images);
         const head = it.reason ? `🔁 @${p.author.handle} の投稿をリポスト` : (rec.reply ? '↪ 返信' : '');
         const lines = [];
         if (head) lines.push(head);
