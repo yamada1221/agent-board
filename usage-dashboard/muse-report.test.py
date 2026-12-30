@@ -3,6 +3,7 @@
 import importlib.util
 import pathlib
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 spec = importlib.util.spec_from_file_location(
@@ -55,6 +56,19 @@ class ParseStatusTest(unittest.TestCase):
         self.assertEqual(muse_report.parse_additional("追加のトークン: 1%使用済み(残り1,234トークン)"),
                          (1.0, 1234))
         self.assertEqual(muse_report.parse_additional("なし"), (None, None))
+
+
+class McpUrlRequiredTest(unittest.TestCase):
+    def fake_status(self):
+        return mock.Mock(returncode=0, stdout=SAMPLE)
+
+    def test_missing_mcp_url_is_error(self):
+        with mock.patch.object(muse_report.subprocess, "run", return_value=self.fake_status()):
+            self.assertEqual(muse_report.main([], env={}), 1)
+
+    def test_dry_run_needs_no_mcp_url(self):
+        with mock.patch.object(muse_report.subprocess, "run", return_value=self.fake_status()):
+            self.assertEqual(muse_report.main(["--dry-run"], env={}), 0)
 
 
 if __name__ == "__main__":
