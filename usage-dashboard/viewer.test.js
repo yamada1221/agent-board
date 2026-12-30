@@ -19,6 +19,7 @@ test('usage API allows both loopback hosts and rejects unsafe hosts/origins', as
       }};
       if (name.endsWith(path.join('features', 'rooms', 'index.js'))) return {RoomsAPI: class {}};
       if (name.endsWith(path.join('features', 'messaging', 'index.js'))) return {MessagingAPI: class {}};
+      if (name.startsWith('./media/')) return require('.' + name);
       if (name === './favorites.js') return {Favorites: class {}, FavoriteError: class extends Error {}};
       if (name === './usage-dashboard/dashboard.js') return {createDashboard: () => ({get: async () => {
         reads++; return {providers: [{provider:'codex', limits:[]}]};

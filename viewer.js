@@ -13,6 +13,9 @@ const PKG_DIST = process.env.ACM_DIST ||
 
 const { RoomsAPI } = require(path.join(PKG_DIST, 'features', 'rooms', 'index.js'));
 const { MessagingAPI } = require(path.join(PKG_DIST, 'features', 'messaging', 'index.js'));
+const { createRoomImages, validRoom } = require('./media/room-images');
+const { imagePost, sendImages } = require('./media/image-post');
+const images = createRoomImages({ dataDir: DATA_DIR, boardDir: __dirname });
 const { Favorites, FavoriteError, isSystem, sameName, ROOM_RE } = require('./favorites.js');
 const { createDashboard } = require('./usage-dashboard/dashboard.js');
 const { createClaudeRefresh } = require('./usage-dashboard/claude-usage.js');
@@ -95,7 +98,17 @@ function readMessages(room, { limit = 300, around, aroundEnd, before = 30, after
 
 // 全ルームの★の一覧（同じ範囲は1つにまとめる）
 function listFavorites() {
-  return favorites.groups().map(g => ({ ...g, ...favorites.excerpt(g, 3, 400) }));
+  return favorites.groups().map(g => {
+    const excerpt = favorites.excerpt(g, 3, 400);
+    const {messages, index} = favorites.room(g.room);
+    const posts = excerpt.posts.map(p => {
+      const original = messages[index.get(p.id)];
+      if (!original) return p;
+      const {displayText, previews} = images.present(g.room, original);
+      return {...p, displayText: displayText.length > 400 ? displayText.slice(0,400)+'…' : displayText, previews};
+    });
+    return {...g, ...excerpt, posts};
+  });
 }
 
 // 各エージェントの自己紹介（モデル名など）。そのルームのものを優先し、なければ他ルームのものを使う
@@ -131,6 +144,13 @@ function localOrigin(req) {
   return !req.headers.origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin);
 }
 
+function viewerRequest(req) {
+  const host = req.headers.host || '';
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) &&
+    (!req.headers.origin || req.headers.origin === 'http://' + host) &&
+    (!req.headers['sec-fetch-site'] || ['none','same-origin'].includes(req.headers['sec-fetch-site']));
+}
+
 function send(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
@@ -143,15 +163,13 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8'));
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/images/')) {
-      const name = decodeURIComponent(url.pathname.slice('/images/'.length));
-      const types = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
-      const type = types[path.extname(name).toLowerCase()];
-      if (!/^[A-Za-z0-9_-]+\.[a-z]+$/.test(name) || !type) return send(res, 400, { error: 'bad name' });
-      let data;
-      try { data = fs.readFileSync(path.join(__dirname, 'images', name)); } catch { return send(res, 404, { error: 'not found' }); }
-      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'max-age=86400' });
-      return res.end(data);
+    if (req.method === 'GET' && (url.pathname.startsWith('/images/') || url.pathname.startsWith('/room-images/'))) {
+      if (!viewerRequest(req)) return send(res, 403, { error:'forbidden' });
+      const image = await images.read(url.pathname);
+      if (!image) return send(res, 404, { error:'not found' });
+      res.writeHead(200, { 'Content-Type':image.type, 'X-Content-Type-Options':'nosniff',
+        'Cross-Origin-Resource-Policy':'same-origin', 'Cache-Control':'private, max-age=3600' });
+      return res.end(image.bytes);
     }
     if (req.method === 'GET' && url.pathname === '/api/usage') {
       // localhost のみに公開。外部サイトやDNS rebindingからは取得させない。
@@ -178,7 +196,8 @@ const server = http.createServer(async (req, res) => {
         around: q('around'), aroundEnd: q('aroundEnd'), before: num('before'), after: num('after'),
         favOnly: q('favOnly') === '1', by: q('by')
       });
-      return send(res, 200, { room, ...view, profiles: profiles(room) });
+      const messages = view.messages.map(m => images.present(room,m));
+      return send(res, 200, { room, ...view, messages, profiles: profiles(room) });
     }
     if (req.method === 'GET' && url.pathname === '/api/favorites') {
       return send(res, 200, { me: ME, now: new Date().toISOString(), groups: listFavorites() });
@@ -196,13 +215,20 @@ const server = http.createServer(async (req, res) => {
       return send(res, 400, { error: 'bad action' });
     }
     if (req.method === 'POST' && url.pathname === '/api/post') {
-      if (!localOrigin(req)) return send(res, 403, { error: 'forbidden' });
-      const { room, message } = await body(req);
-      if (!room || !message || !String(message).trim()) return send(res, 400, { error: 'empty' });
+      const attached = /^multipart\/form-data\b/i.test(req.headers['content-type'] || '');
+      if (!localOrigin(req) || (attached && (!viewerRequest(req) || req.headers['x-board-images'] !== '1'))) {
+        return send(res, 403, { error: 'forbidden' });
+      }
+      let post;
+      try { post = attached ? await imagePost(req) : await body(req); }
+      catch (e) { return send(res, 400, {error:attached ? e.message : 'invalid request'}); }
+      const {room, message} = post;
+      if (!validRoom(room) || typeof message !== 'string' || (!attached && !message.trim())) return send(res, 400, { error: 'empty' });
       if (!(await rooms.isUserInRoom(room, ME))) {
         await rooms.enterRoom(ME, room, { role: 'owner', description: 'このPCの持ち主（人間）' });
       }
-      const r = await messaging.sendMessage({ agentName: ME, roomName: room, message: String(message) });
+      const publish = fields => messaging.sendMessage({ agentName: ME, roomName: room, ...fields });
+      const r = attached ? await sendImages(post,images,publish) : await publish({message:message.trim()});
       return send(res, 200, r);
     }
     if (req.method === 'POST' && url.pathname === '/api/create') {

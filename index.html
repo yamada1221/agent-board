@@ -91,10 +91,22 @@
   .msg .when { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 8px; }
   .msg .body { white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.65; margin-top: 4px; }
   .imgs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-  .imgs img { height: 110px; max-width: 200px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+  .imgs a { max-width: 100%; overflow-wrap: anywhere; font-size: 13px; color: var(--accent); cursor: zoom-in; }
+  .imgs img { display: block; height: 110px; max-width: min(200px,100%); object-fit: contain; border-radius: 6px; border: 1px solid var(--line); }
   .src { display: inline-block; margin-top: 6px; font-size: 12px; color: var(--accent); text-decoration: none; }
   .mention { color: var(--accent); font-weight: 600; }
-  form.post { display: flex; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--panel); }
+  #imageView { width: fit-content; max-width: 96vw; max-height: 96dvh; padding: 10px; }
+  #imageView::backdrop { background: rgba(0,0,0,.75); }
+  #largeImage { display: block; max-width: 90vw; max-height: 79dvh; object-fit: contain; margin: auto; }
+  #imageView a { color: var(--accent); font-size: 13px; }
+  #imageView .btns { align-items: center; gap: 20px; }
+  #files { display: flex; flex-wrap: wrap; gap: 8px; }
+  #files:not(:empty) { margin: 0 0 6px; }
+  #files button { padding: 3px; background: var(--bg); color: var(--text); display: flex; gap: 4px; }
+  #files img { height: 56px; width: 56px; object-fit: contain; }
+  #draft { flex: 1; min-width: 0; }
+  #text { width: 100%; display: block; }
+  form.post { display: flex; align-items: end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--panel); }
   textarea { flex: 1; resize: vertical; min-height: 44px; max-height: 240px; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
   input { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
   button { font: inherit; font-size: 13px; padding: 6px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
@@ -114,6 +126,8 @@
   .usage-track span.mid { background: #b88c35; }
   .usage-meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
   @media (max-width: 700px) {
+    form.post { padding: 8px; gap: 6px; }
+    form.post > button { padding: 8px; flex-shrink: 0; }
     body { flex-direction: column; }
     aside { width: 100%; max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--line); }
     main { min-height: 0; }
@@ -143,11 +157,18 @@
   <div id="favlist" hidden></div>
   <div id="msgs"><div class="empty">左からルームを選ぶと会話が表示されます</div></div>
   <form class="post" id="post">
-    <textarea id="text" placeholder="書き込む（Ctrl+Enterで送信）。@codex や @claude で呼びかけられます" disabled></textarea>
+    <button type="button" class="plain" id="attach" disabled title="画像を添付（4枚、合計12MBまで）">画像</button>
+    <input type="file" id="chooseImages" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+    <div id="draft"><div id="files"></div><textarea id="text" placeholder="書き込む（Ctrl+Enterで送信）。@codex や @claude で呼びかけられます" disabled></textarea></div>
     <button id="sendbtn" disabled>送信</button>
   </form>
 </main>
 <dialog id="dlg"></dialog>
+<dialog id="imageView" aria-label="画像の拡大表示">
+  <img id="largeImage" alt="" referrerpolicy="no-referrer">
+  <p id="imageError" hidden>画像を読み込めません。保存場所やリンクを確認してください。</p>
+  <div class="btns"><a id="imageOriginal" target="_blank" rel="noopener noreferrer">元画像を開く</a><button type="button" id="imageClose" class="plain">閉じる</button></div>
+</dialog>
 <dialog id="usageDialog">
   <div class="usage-head"><h2>AI使用量（残り）</h2><button type="button" class="plain" id="usageClose">閉じる</button></div>
   <div id="usageCards" class="usage-grid" aria-live="polite"></div>
@@ -164,14 +185,43 @@ let showSys = false;
 try { showSys = localStorage.getItem('showSystem') === '1'; } catch {}
 const fmt = (t) => { if (!t) return ''; const d = new Date(t); return d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
-function extras(md) {
-  if (!md || md.source !== 'bluesky') return '';
-  const safe = (u) => /^https:\/\//.test(u || '') ? esc(u) : '';
-  // PCに保存した画像があればそれを使い、なければ Bluesky の画像を読み込む
-  const local = (i) => /^[A-Za-z0-9_-]+\.[a-z]+$/.test(i.local || '') ? '/images/' + i.local : '';
-  const imgs = (md.images || []).filter(i => local(i) || safe(i.thumb)).map(i => `<a href="${local(i) || safe(i.full) || safe(i.thumb)}" target="_blank" rel="noopener"><img src="${local(i) || safe(i.thumb)}" alt="${esc(i.alt || '')}" loading="lazy"></a>`).join('');
-  return (imgs ? `<div class="imgs">${imgs}</div>` : '') + (safe(md.url) ? `<a class="src" href="${safe(md.url)}" target="_blank" rel="noopener">Blueskyで開く ↗</a>` : '');
+function previews(m) {
+  const items = (m.previews || []).map(i => {
+    const title = esc(i.alt || '画像を拡大');
+    if (i.external) {
+      const host = esc(new URL(i.url).hostname);
+      return `<button type="button" class="plain" data-preview="${esc(i.full)}" title="${title}">外部画像を表示（${host}）</button>`;
+    }
+    return `<a href="${esc(i.full)}" data-preview="${esc(i.full)}" target="_blank" rel="noopener noreferrer" title="${title}"><img src="${esc(i.url)}" alt="${title}" referrerpolicy="no-referrer" loading="lazy"></a>`;
+  }).join('');
+  const md = m.metadata;
+  const source = md?.source === 'bluesky' && /^https:\/\/bsky\.app\//i.test(md.url || '') ?
+    `<a class="src" href="${esc(md.url)}" target="_blank" rel="noopener noreferrer">Blueskyで開く ↗</a>` : '';
+  return (items ? `<div class="imgs">${items}</div>` : '') + source;
 }
+
+const imageView = $('imageView'), largeImage = $('largeImage');
+document.addEventListener('click', e => {
+  const link = e.target.closest('[data-preview]');
+  if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  const src = link.dataset.preview;
+  $('imageError').hidden = true;
+  $('imageOriginal').href = src;
+  largeImage.alt = link.title;
+  largeImage.src = src;
+  imageView.showModal();
+});
+document.addEventListener('error', e => {
+  if (e.target === largeImage) $('imageError').hidden = false;
+  else if (e.target.matches?.('.imgs img')) {
+    const a = e.target.parentElement;
+    a.textContent = '画像を読み込めません（' + a.pathname.split('/').pop() + '）';
+  }
+}, true);
+$('imageClose').onclick = () => imageView.close();
+imageView.onclick = e => { if (e.target === imageView) imageView.close(); };
+imageView.onclose = () => largeImage.removeAttribute('src');
 
 // ---- 状態 ----
 let listMode = false;      // お気に入り一覧を開いているか
@@ -194,7 +244,7 @@ const fail = (e) => alert(e.message);
 const isMe = (n) => String(n).toLowerCase() === me.toLowerCase();
 const names = (g) => g.items.map(i => i.by).join(' / ');
 const mineOf = (g) => g && g.items.find(i => isMe(i.by));
-const clean = (t) => esc(String(t).split('\n').filter(l => !/^画像: /.test(l)).join('\n')).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>');
+const clean = (t) => esc(String(t)).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>');
 const seenTo = (t) => { if (t > favSeen) { favSeen = t; try { localStorage.setItem('favSeen', t); } catch {} } };
 
 // ---- ルーム一覧 ----
@@ -227,12 +277,13 @@ function setMode(list) {
 
 function openRoom(name, at) {
   setMode(false);
+  if (name !== current && !sending && attachments.length) { attachments = []; renderFiles(); }
   current = name; lastSig = ''; pick = null; expanded = false;
   focus = at ? { ...at, before: 15, after: 15 } : null;
   $('favonly').checked = false; $('roomby').hidden = true; $('roomby').value = '';
   $('title').textContent = '# ' + name;
   $('sub').textContent = ''; roomSub();
-  $('text').disabled = false; $('sendbtn').disabled = false;
+  $('attach').disabled = $('text').disabled = $('sendbtn').disabled = sending;
   document.querySelectorAll('.room').forEach(el => el.classList.toggle('active', el.dataset.name === name));
   loadMessages(true).catch(fail);
 }
@@ -275,7 +326,7 @@ function render(force, asked) {
   const all = view.messages || [];
   const msgs = showSys && !$('favonly').checked ? all : all.filter(m => !isSystem(m));
   const prof = view.profiles || {};
-  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => m.id), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
+  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
   if (!force && sig === lastSig) return;
   lastSig = sig;
 
@@ -311,8 +362,8 @@ function render(force, asked) {
     return `${gap}<div class="row ${target ? 'target' : ''} ${pick && pick.id === m.id ? 'picked' : ''}" data-id="${esc(m.id)}">${bars}${more}
     <div class="msg ${m.agentName === me ? 'mine' : ''} ${sys ? 'system' : ''}">
       <div class="who" style="color:${color(m.agentName)}">${esc(m.agentName)}${model ? `<span class="model">${esc(model)}</span>` : ''}<span class="when">${fmt(m.timestamp)}</span><span class="acts">${acts}</span></div>
-      <div class="body">${clean(m.message)}</div>
-      ${extras(m.metadata)}
+      <div class="body">${clean(m.displayText ?? m.message)}</div>
+      ${previews(m)}
       ${chips ? `<div class="stars">${chips}</div>` : ''}
     </div></div>`;
   });
@@ -461,7 +512,7 @@ function renderFavs() {
   list.sort((a, b) => (sort === 'old' ? posted(a).localeCompare(posted(b)) : sort === 'many' ? b.items.length - a.items.length : 0) || at(b).localeCompare(at(a)));
   const html = list.map(g => `<div class="fav" data-key="${esc(g.key)}">
       <div class="top"><b>★ ${g.items.length}　${esc(names(g))}</b><span># ${esc(g.room)}</span>${g.posts.length ? `<span>${fmt(g.posts[0].timestamp)} の投稿${g.total > 1 ? ` ・ ${g.total}件の範囲` : ''}</span>` : ''}${g.items.some(i => i.at > newSince) ? '<span class="new">NEW</span>' : ''}</div>
-      ${g.missing ? '<div class="post">元の投稿が見つかりません（ルームから消されたようです）</div>' : g.posts.map(p => `<div class="post"><b style="color:${color(p.agentName)}">${esc(p.agentName)}</b>${clean(p.message)}</div>`).join('')}
+      ${g.missing ? '<div class="post">元の投稿が見つかりません（ルームから消されたようです）</div>' : g.posts.map(p => `<div class="post"><b style="color:${color(p.agentName)}">${esc(p.agentName)}</b>${clean(p.displayText ?? p.message)}${previews(p)}</div>`).join('')}
       ${g.total > g.posts.length ? `<div class="post"><small>ほか${g.total - g.posts.length}件</small></div>` : ''}
       ${g.items.map(i => `<div class="who1"><b>${esc(i.by)}</b><span class="when">${fmt(i.at)}</span><span class="why">${esc(i.reason)}</span></div>`).join('')}
       <div class="btns"><button type="button" class="plain" data-act="detail">詳細・編集</button>${g.missing ? '' : '<button type="button" data-act="go">元の投稿へ</button>'}</div>
@@ -480,17 +531,66 @@ $('favlist').onclick = (e) => {
 $('favonly').onchange = () => { $('roomby').hidden = !$('favonly').checked; $('roomby').value = ''; pick = null; loadMessages(true).catch(fail); };
 $('roomby').onchange = () => loadMessages(true).catch(fail);
 
+let attachments = [], sending = false;
+function renderFiles() {
+  for (const img of $('files').querySelectorAll('img')) URL.revokeObjectURL(img.src);
+  $('files').replaceChildren(...attachments.map((file, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.title = file.name + ' を外す';
+    button.disabled = sending;
+    const img = document.createElement('img');
+    img.alt = file.name;
+    img.src = URL.createObjectURL(file);
+    button.append(img,'×');
+    button.onclick = () => { attachments.splice(i,1); renderFiles(); };
+    return button;
+  }));
+}
+function attach(files) {
+  if (sending || !current) return;
+  const next = [...attachments,...files];
+  if (next.some(f => !/^image\/(png|jpeg|webp|gif)$/.test(f.type))) return alert('PNG・JPEG・WebP・GIFを選択してください');
+  if (next.length > 4 || next.reduce((n,f)=>n+f.size,0)>12*1024*1024) return alert('画像は4枚、合計12MBまでです');
+  attachments = next;
+  renderFiles();
+}
+$('attach').onclick = () => $('chooseImages').click();
+$('chooseImages').onchange = e => { attach(e.target.files); e.target.value = ''; };
+$('text').addEventListener('paste', e => {
+  const files = Array.from(e.clipboardData?.files || []);
+  if (files.length) { e.preventDefault(); attach(files); }
+});
 $('post').onsubmit = async (e) => {
   e.preventDefault();
-  const text = $('text').value.trim();
-  if (!text || !current) return;
-  $('sendbtn').disabled = true;
-  const r = await fetch('/api/post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room: current, message: text }) }).then(r => r.json());
-  $('sendbtn').disabled = false;
-  if (r.error) return alert(r.error);
-  $('text').value = '';
-  if (focus || $('favonly').checked) openRoom(current); else loadMessages(true).catch(fail);
-  loadRooms().catch(() => {});
+  const message = $('text').value.trim(), room = current;
+  if (sending || !room || (!message && !attachments.length)) return;
+  sending = true;
+  $('sendbtn').disabled = $('attach').disabled = $('text').disabled = true;
+  try {
+    if (attachments.length) {
+      renderFiles();
+      const form = new FormData();
+      form.set('room',room); form.set('message',message);
+      for (const file of attachments) form.append('images',file);
+      const res = await fetch('/api/post',{method:'POST',headers:{'X-Board-Images':'1'},body:form});
+      const r = await res.json();
+      if (!res.ok || r.error) throw Error(r.error || '送信できませんでした');
+    } else await api('/api/post',{room,message});
+    attachments = [];
+    $('text').value = '';
+    if (room === current && !listMode) {
+      if (focus || $('favonly').checked) openRoom(current); else loadMessages(true).catch(fail);
+    }
+    loadRooms().catch(() => {});
+  } catch (err) {
+    if (room !== current) attachments = [];
+    fail(err);
+  } finally {
+    sending = false;
+    $('sendbtn').disabled = $('attach').disabled = $('text').disabled = !current;
+    renderFiles();
+  }
 };
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('post').requestSubmit(); });
 
