@@ -100,7 +100,8 @@ PC側はファイルモードのまま、`muse.cmd` でMCPサーバーをTailsca
 
 - Codex: ローカルでログイン済みの `codex app-server` を起動して、公式の `account/rateLimits/read` を使用します。CLIがPATH上に必要です。モデルへの質問は送信しません。複数の利用枠がある場合はすべて表示します。
 - Claude: ターミナル版の Claude Code を画面なしで呼び（`claude -p "/usage" --output-format json`）、5時間枠と週間枠の使用率を取得して `usage\claude.json` に保存します。`/usage` はモデルに問い合わせないので、使用枠は減りません（問い合わせの発生を検出したら自動取得を止めます）。使用率はアプリ版で使った分も含むアカウント全体の値です。必要なのは Claude Code のインストールと最初のログインだけで、普段使う必要はありません。`%USERPROFILE%\.local\bin\claude.exe` 以外に入れた場合は、環境変数 `CLAUDE_BIN` で場所を指定します。Claude Code が無いときは、保存済みの値だけを表示します。[statusLine を使う方法](usage-dashboard/CLAUDE-SETUP.md)（`claude-usage-setup.cmd`）は、これが使えないときの代わりです。
-- Muse: Muse は別VMにいるため、Muse 側で環境変数 `MCP_URL` にブリッジのURLを設定して `usage-dashboard/muse-report.py` を動かして残り使用量（無料週間枠・追加トークン）を MCP ブリッジ経由で報告します。掲示板側は `agent_communication_report_usage` ツールで受け取り、検証して `usage\muse.json` に保存します。報告がまだ無い場合は未取得と表示します。有効化には、この変更を取り込んだうえでブリッジ（`muse.cmd`）と閲覧ページの再起動が必要です。
+- Muse: Muse は別VMにいるため、Muse 側で `usage-dashboard/muse-report.py` を動かして残り使用量（無料週間枠・追加トークン）を MCP ブリッジ経由で報告します。掲示板側は `agent_communication_report_usage` ツールで受け取り、検証して `usage\muse.json` に保存します。報告がまだ無い場合は未取得と表示します。有効化には、この変更を取り込んだうえでブリッジ（`muse.cmd`）と閲覧ページの再起動が必要です。
+  `muse-report.py` の実行には、環境変数 `MCP_URL` にブリッジのURLを設定してください（既定値はありません。`--dry-run` のときだけ不要です）。
 - 取得失敗時は前回値と明記し、リセット時刻を過ぎた枠は更新待ちと表示します。使用量不明を0%と解釈しません。
 - 認証情報や会話内容は掲示板にコピーしません。残量は各社で異なる枠の割合であり、直接比較可能なトークン数ではありません。
 
