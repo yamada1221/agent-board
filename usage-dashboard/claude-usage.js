@@ -36,7 +36,7 @@ function zonedToUtc(y, mo, d, h, mi, timeZone) {
 
 // 例: "Dec 30, 6:20am (Asia/Tokyo)" / "Oct 4 at 1am (America/Los_Angeles)" / "3:59pm (Asia/Tokyo)"
 // 年は書かれていないので、いまから見て次に来る日時とみなす。読めなければ null（推測で補わない）
-function parseReset(text, now) {
+function parseReset(text, now, windowMinutes = 10080) {
   const m = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,| at) )?(\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)$/.exec(text.trim());
   if (!m) return null;
   const hour = Number(m[3]) % 12 + (m[5] === 'pm' ? 12 : 0), minute = Number(m[4] || 0);
@@ -54,7 +54,8 @@ function parseReset(text, now) {
       }
     }
     // リセット直後に少し古い表示が返ることがあるので、10分前までは過ぎた時刻も認める
-    const t = candidates.find(c => c >= now - 10 * 60_000);
+    // 予定を過ぎた直後の表示を翌日・翌年の予定として採用しない。
+    const t = candidates.find(c => c >= now - 10 * 60_000 && c <= now + (windowMinutes + 10) * 60_000);
     return t === undefined ? null : new Date(t).toISOString();
   } catch { return null; }
 }
@@ -69,13 +70,14 @@ function parseUsageText(text, now = Date.now()) {
     if (usedPercent > 100) continue;
     const reset = /resets (.+)$/.exec(m[4]);
     const session = m[1] === 'session';
+    const windowMinutes = session ? 300 : 10080;
     const model = !session && m[2] && m[2] !== 'all models' ? m[2] : null;
     limits.push({
       id: session ? 'five_hour' : 'seven_day' + (model ? '_' + model.toLowerCase().replace(/[^a-z0-9]+/g, '_') : ''),
       label: session ? '5時間枠' : '週間枠' + (model ? `（${model}）` : ''),
       usedPercent,
-      resetsAt: reset ? parseReset(reset[1], now) : null,
-      windowMinutes: session ? 300 : 10080
+      resetsAt: reset ? parseReset(reset[1], now, windowMinutes) : null,
+      windowMinutes
     });
   }
   return limits;

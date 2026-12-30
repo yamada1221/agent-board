@@ -2,6 +2,11 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { readCodexUsage } = require('./codex');
+// https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion
+// Eligible accounts accrue new usage at half rate. Previously used % stays intact.
+const CLAUDE_OFFER = {
+  start: '2026-12-21T19:00:00Z', end: '2027-01-04T00:00:00Z', consumptionRate: 0.5
+};
 const FRESH_MS = 5 * 60_000;
 const POLL_MS = 60_000;
 function normalizeSnapshot(raw, provider, now = Date.now()) {
@@ -9,7 +14,10 @@ function normalizeSnapshot(raw, provider, now = Date.now()) {
   const observed = Date.parse(raw.observedAt);
   if (!Number.isFinite(observed) || observed > now + 60_000) throw new Error('invalid time');
   const limits = raw.limits.slice(0, 100).filter(l => l && typeof l.id === 'string' && typeof l.usedPercent === 'number' && Number.isFinite(l.usedPercent) && l.usedPercent >= 0 && l.usedPercent <= 100).map(l => {
-    const reset = typeof l.resetsAt === 'string' ? Date.parse(l.resetsAt) : NaN;
+    let reset = typeof l.resetsAt === 'string' ? Date.parse(l.resetsAt) : NaN;
+    // Older /usage snapshots may have rolled a stale reset into the next year.
+    if (provider === 'claude' && Number.isFinite(l.windowMinutes) && l.windowMinutes > 0 &&
+        reset - observed > (l.windowMinutes + 10) * 60_000) reset = NaN;
     return { id: l.id.slice(0,120), label: String(l.label || l.id).slice(0,120), usedPercent: l.usedPercent,
       resetsAt: Number.isFinite(reset) ? new Date(reset).toISOString() : null,
       windowMinutes: Number.isFinite(l.windowMinutes) && l.windowMinutes > 0 ? l.windowMinutes : null,
@@ -17,6 +25,9 @@ function normalizeSnapshot(raw, provider, now = Date.now()) {
   });
   if (!limits.length) throw new Error('no quota windows');
   return { provider, observedAt: new Date(observed).toISOString(), limits, stale: now - observed > FRESH_MS,
+    ...(provider === 'claude' && Math.min(observed, now) >= Date.parse(CLAUDE_OFFER.start) &&
+        Math.max(observed, now) < Date.parse(CLAUDE_OFFER.end)
+      ? { promotion: CLAUDE_OFFER } : {}),
     ...(provider === 'codex' && Number.isSafeInteger(raw.resetCreditsAvailable) && raw.resetCreditsAvailable >= 0
       ? { resetCreditsAvailable: raw.resetCreditsAvailable } : {}),
     ...(provider === 'muse' && Number.isSafeInteger(raw.additionalTokensRemaining) && raw.additionalTokensRemaining >= 0
@@ -65,4 +76,4 @@ function createDashboard({ dataDir, readCodex = readCodexUsage, refreshClaude, n
     return { providers, observedAt: new Date(now()).toISOString() };
   } };
 }
-module.exports = { normalizeSnapshot, createDashboard };
+module.exports = { CLAUDE_OFFER, normalizeSnapshot, createDashboard };

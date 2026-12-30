@@ -102,7 +102,26 @@
   .empty { color: var(--muted); text-align: center; margin-top: 60px; }
   #usageopen { padding: 12px 16px; text-align: left; background: none; color: var(--text); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-weight: 600; }
   #usageopen:hover { background: var(--bg); }
-  #usageDialog { width: min(660px, calc(100vw - 32px)); }
+  #usageDialog { width: min(884px, calc(100vw - 24px)); max-width: 100%; max-height: 92dvh; font-variant-numeric: tabular-nums;
+    --muted: color-mix(in srgb, var(--text) 70%, var(--panel)); }
+  #usageDialog h2 { font-size: 18px; }
+  #usageDialog select { max-width: 100%; min-width: 0; font: inherit; padding: 6px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  .trend-tools { margin: 14px 0 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; }
+  #usageSeries { flex: 1 1 160px; }
+  #usageDetail { font-size: 13px; color: var(--accent); font-weight: 600; }
+  #usagePlot { touch-action: pan-y; cursor: crosshair; margin-top: 6px; }
+  #usagePlot svg { display: block; font-size: 11px; fill: var(--muted); }
+  #usageLegend { display: flex; flex-wrap: wrap; gap: 10px; }
+  #usageLegend span { display: flex; align-items: center; gap: 5px; }
+  .reset-key::before { content:''; width: 16px; border-top: 2px dashed var(--codex); }
+  .interval-key::before { content:''; width: 16px; height: 10px; background: var(--codex); opacity: .3; }
+  .recovery-key::before { content:''; padding: 4px; border-radius: 50%; background: var(--other); }
+  .promo-key::before { content:''; width: 14px; height: 10px; background: var(--goldline); opacity: .45; }
+  .offer { background: color-mix(in srgb, var(--goldline) 16%, transparent); font-size: 12px; padding: 3px 6px; border-radius: 4px; display: inline-block; }
+  #usageEvents { max-height: 135px; overflow-y: auto; line-height: 1.9; }
+  #usageEvents summary { cursor: pointer; }
+  #usageDialog button { flex-shrink: 0; }
+  @media (max-width: 540px) { .trend-tools strong { flex-basis: 100%; } #usageDialog { padding: 12px; } #usageSeries { flex-basis: 120px; } }
   .usage-head, .usage-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 12px; margin: 14px 0; }
   .usage-card { padding: 14px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
@@ -149,7 +168,17 @@
 </main>
 <dialog id="dlg"></dialog>
 <dialog id="usageDialog">
-  <div class="usage-head"><h2>AI使用量（残り）</h2><button type="button" class="plain" id="usageClose">閉じる</button></div>
+  <div class="usage-head"><h2>AI使用量</h2><button type="button" class="plain" id="usageClose">閉じる</button></div>
+  <div class="trend-tools">
+    <strong>使用率の推移</strong>
+    <select id="usageSeries" aria-label="AIと利用枠"></select>
+    <select id="usageDays" aria-label="表示期間"><option value="1">24時間</option><option value="7">7日間</option><option value="30">30日間</option></select>
+  </div>
+  <div id="usageDetail" aria-live="polite"></div>
+  <div id="usagePlot" tabindex="0" role="group" aria-label="使用率の推移。左右キーで記録を確認"></div>
+  <div class="usage-meta" id="usageLegend"></div>
+  <details class="usage-meta" id="usageEvents" hidden></details>
+  <div id="usageNoEvents" class="usage-meta" hidden>この期間にリセット・回復の記録はありません。</div>
   <div id="usageCards" class="usage-grid" aria-live="polite"></div>
   <div class="usage-head"><span class="usage-meta" id="usageStatus"></span><button type="button" class="plain" id="usageRefresh">更新</button></div>
 </dialog>
@@ -510,25 +539,145 @@ $('showsys').onchange = () => { showSys = $('showsys').checked; try { localStora
 // ---- AI使用量 ----
 let usageLoading = false;
 const usageDate = v => v ? new Date(v).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' JST' : '不明';
+const providerNames = { codex: 'ChatGPT / Codex', claude: 'Claude', muse: 'Muse' };
+const percent = n => Number(n.toFixed(2)) + '%';
+let usageData;
+const seriesKey = s => JSON.stringify([s.provider, s.id, s.windowMinutes]);
+
+function resetTime(e) {
+  return e.kind === 'scheduled' ? usageDate(e.at) : usageDate(e.from) + ' ～ ' + usageDate(e.to);
+}
+function drawTrend() {
+  if (!usageData) return;
+  const { history = [], observedAt, claudeOffer, historyError } = usageData;
+  const s = history.find(item => seriesKey(item) === $('usageSeries').value);
+  const plot = $('usagePlot'), detail = $('usageDetail');
+  plot.replaceChildren();
+  plot.onpointermove = plot.onpointerdown = plot.onkeydown = null;
+  $('usageEvents').replaceChildren();
+  $('usageEvents').hidden = $('usageNoEvents').hidden = true;
+  $('usageLegend').textContent = '';
+  detail.textContent = historyError ? '履歴を読み書きできません。使用量の現在値は下で確認できます。' : 'この期間の記録はありません。';
+  if (!s) return;
+
+  const days = Number($('usageDays').value);
+  const end = Date.parse(observedAt), span = days * 86400_000, start = end - span;
+  const points = s.points.filter(p => p[0] >= start && p[0] <= end);
+  const events = s.events.filter(e => e.at >= start && e.at <= end);
+  const w = Math.max(210, plot.clientWidth), left = 40, right = w - 7;
+  const x = t => left + (t - start) / span * (right - left);
+  const y = used => 140 - used * 1.28;
+  const axis = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', ...(days === 1 ?
+    {hour: '2-digit', minute:'2-digit', hourCycle:'h23'} : {month:'numeric',day:'numeric'}) });
+  const parts = [];
+  const promoStart = Math.max(start, Date.parse(claudeOffer?.start));
+  const promoEnd = Math.min(end, Date.parse(claudeOffer?.end));
+  const promo = s.provider === 'claude' && promoEnd > promoStart;
+  if (promo) {
+    parts.push(`<rect x="${x(promoStart)}" width="${x(promoEnd)-x(promoStart)}" y="12" height="128" fill="var(--goldline)" opacity=".14"/>`);
+  }
+  for (const u of [0, 25, 50, 75, 100]) {
+    parts.push(`<path d="M${left} ${y(u)}H${right}" stroke="var(--line)"/><text x="32" y="${y(u)+4}" text-anchor="end">${u}%</text>`);
+  }
+  const ticks = w < 460 ? 2 : days === 7 ? 7 : 6;
+  for (let i=0; i<=ticks; i++) {
+    const at = start + span * i / ticks;
+    parts.push(`<text x="${x(at)}" y="160" text-anchor="${i===0?'start':i===ticks?'end':'middle'}">${axis.format(at)}</text>`);
+  }
+  const breaks = new Set(events.map(e => e.to));
+  const gap = (s.provider === 'muse' ? 195 : 15) * 60_000;
+  // Keep isolated observations visible. Don't interpolate across outages or quota changes.
+  const path = points.map(([t,u],i) => {
+    const move = !i || breaks.has(t) || t - points[i-1][0] > gap || points[i-1][2] != null && points[i-1][2] <= t;
+    return (move ? 'M' : 'L') + x(t).toFixed(2) + ' ' + y(u).toFixed(2) + (move ? 'h0' : '');
+  }).join('');
+  parts.push(`<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`);
+  for (const e of events) {
+    if (e.kind === 'scheduled') parts.push(`<path d="M${x(e.at)} 12V140" stroke="var(--codex)" stroke-width="1.5" stroke-dasharray="4 3"/>`);
+    else if (e.kind === 'interval') {
+      const a = x(Math.max(start,e.from));
+      parts.push(`<rect x="${a}" y="12" width="${x(e.to)-a}" height="128" fill="var(--codex)" opacity=".15"/>`);
+    }
+    else parts.push(`<circle cx="${x(e.at)}" cy="${y(e.after)}" r="3" fill="var(--other)"/>`);
+  }
+  plot.innerHTML = `<svg viewBox="0 0 ${w} 170" width="100%" aria-hidden="true">${parts.join('')}<circle id="usageCursor" r="4.5" fill="var(--accent)" stroke="var(--panel)" stroke-width="2" visibility="hidden"/></svg>`;
+  $('usageLegend').innerHTML = [
+    events.some(e=>e.kind==='scheduled') ? '<span class="reset-key">リセット推定</span>' : '',
+    events.some(e=>e.kind==='interval') ? '<span class="interval-key">リセット推定区間</span>' : '',
+    events.some(e=>e.kind==='recovery') ? '<span class="recovery-key">残量回復</span>' : '',
+    promo ? '<span class="promo-key">2倍期間（対象プランの消費は半分）</span>' : ''
+  ].join('');
+  $('usageEvents').hidden = !events.length;
+  $('usageNoEvents').hidden = !!events.length || !points.length;
+  if (events.length) {
+    $('usageEvents').innerHTML = `<summary>リセット・回復履歴（${events.length}件）</summary>` +
+      events.reverse().map(e => `<div>${e.kind === 'recovery' ? '残量回復' : 'リセット推定'} ${resetTime(e)}　使用率 ${percent(e.before)} → ${percent(e.after)}</div>`).join('');
+  }
+  if (!points.length) return;
+  let index = points.length - 1;
+  function inspect(i) {
+    index = Math.max(0, Math.min(i, points.length-1));
+    const [t, used] = points[index];
+    const cursor = $('usageCursor');
+    cursor.setAttribute('cx', x(t)); cursor.setAttribute('cy', y(used));
+    cursor.setAttribute('visibility', 'visible');
+    detail.textContent = usageDate(t) + '　使用 ' + percent(used) + ' ／ 残り ' + percent(100-used) +
+      (points.length === 1 ? '　この期間は1件のみ' : '');
+  }
+  inspect(index);
+  plot.onpointerdown = plot.onpointermove = e => {
+    const pos = e.clientX - plot.getBoundingClientRect().left;
+    let lo = 0, hi = points.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (x(points[mid][0]) < pos) lo = mid+1; else hi = mid;
+    }
+    inspect(lo && pos < (x(points[lo-1][0])+x(points[lo][0]))/2 ? lo-1 : lo);
+  };
+  plot.onkeydown = e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    inspect(index + (e.key === 'ArrowLeft' ? -1 : 1));
+  };
+}
+function showTrend(data) {
+  usageData = data;
+  const select = $('usageSeries'), previous = select.value;
+  const series = data.history || [];
+  select.replaceChildren(...series.map(s => new Option(providerNames[s.provider] + ' ／ ' + s.label, seriesKey(s))));
+  if (series.some(s=>seriesKey(s) === previous)) select.value = previous;
+  else if (series.length) {
+    const recent = series.find(s => s.points.at(-1)?.[0] >= Date.parse(data.observedAt) - 86400_000);
+    if (recent) select.value = seriesKey(recent);
+  }
+  if (!series.length) select.add(new Option('記録なし',''));
+  select.disabled = !series.length;
+  drawTrend();
+}
+$('usageSeries').onchange = $('usageDays').onchange = drawTrend;
+window.addEventListener('resize', () => { if ($('usageDialog').open) drawTrend(); });
 async function refreshUsage() {
   if (usageLoading) return;
   usageLoading = true; $('usageRefresh').disabled = true;
   $('usageStatus').textContent = '取得中…';
   try {
-    const r = await api('/api/usage');
+    const r = await api('/api/usage?history=1');
+    showTrend(r);
     $('usageCards').innerHTML = r.providers.map(p => {
       const name = p.provider === 'codex' ? 'ChatGPT / Codex' : p.provider === 'muse' ? 'Muse' : 'Claude / Claude Code';
       const limits = p.limits.map(l => {
-        const remaining = Math.max(0, 100 - l.usedPercent);
-        const value = Number(remaining.toFixed(1));
-        const label = l.expired ? '更新待ち' : value + '%';
+        const value = Number((100 - l.usedPercent).toFixed(2));
+        const label = l.expired ? '更新待ち' : '残り ' + value + '%';
+        const series = r.history?.find(s => s.provider === p.provider && s.id === l.id && s.windowMinutes === l.windowMinutes);
+        const last = series?.events.findLast(e => e.kind === 'scheduled' || e.kind === 'interval');
         const bar = l.expired ? '' : `<div class="usage-track" role="progressbar" aria-label="残り使用量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"><span class="${value <= 20 ? 'low' : value <= 50 ? 'mid' : ''}" style="width:${value}%"></span></div>`;
-        return `<div class="usage-slot"><div class="usage-line"><span>${esc(l.label)}</span><strong>${label}</strong></div>${bar}<div class="usage-meta">リセット：${esc(usageDate(l.resetsAt))}</div></div>`;
+        return `<div class="usage-slot"><div class="usage-line"><span>${esc(l.label)}</span><strong>${label}</strong></div>${bar}<div class="usage-meta">${l.expired ? '前回の予定' : '次回予定'}　${esc(usageDate(l.resetsAt))}</div>${last ? '<div class="usage-meta">観測したリセット（推定）　' + resetTime(last) + '</div>' : ''}</div>`;
       }).join('');
       const status = p.status === 'unavailable' ? (p.provider === 'claude' ? '未取得（ターミナル版Claude Codeの導入とログインを確認）' : p.provider === 'muse' ? '未取得（Museからの報告待ち）' : '未取得（CLI・認証を確認）') : p.status === 'error' ? '更新失敗・前回値' : p.stale ? '前回値（5分以上経過）' : '取得済み';
-      return `<section class="usage-card"><h3>${name}</h3><div class="usage-meta">${esc(status)}</div>${limits}${p.resetCreditsAvailable == null ? '' : '<div class="usage-meta">利用枠リセット権：残り ' + p.resetCreditsAvailable + '回</div>'}${p.additionalTokensRemaining == null ? '' : '<div class="usage-meta">追加トークン残り：' + p.additionalTokensRemaining.toLocaleString('ja-JP') + '</div>'}<div class="usage-meta">${p.observedAt ? '取得：' + esc(usageDate(p.observedAt)) : ''}</div></section>`;
+      const offer = p.provider === 'claude' && Date.parse(r.observedAt) >= Date.parse(r.claudeOffer?.start) && Date.parse(r.observedAt) < Date.parse(r.claudeOffer?.end);
+      return `<section class="usage-card"><h3>${name}</h3>${offer ? '<div class="offer">2倍期間 · ' + usageDate(r.claudeOffer.end) + 'まで<br>対象プランの消費は通常の半分</div>' : ''}<div class="usage-meta">${esc(status)}</div>${limits}${p.resetCreditsAvailable == null ? '' : '<div class="usage-meta">利用枠リセット権：残り ' + p.resetCreditsAvailable + '回</div>'}${p.additionalTokensRemaining == null ? '' : '<div class="usage-meta">追加トークン残り：' + p.additionalTokensRemaining.toLocaleString('ja-JP') + '</div>'}<div class="usage-meta">${p.observedAt ? '取得：' + esc(usageDate(p.observedAt)) : ''}</div></section>`;
     }).join('');
-    $('usageStatus').textContent = '確認：' + usageDate(r.observedAt) + '（Codex・Claudeは60秒キャッシュ）';
+    $('usageStatus').textContent = '確認：' + usageDate(r.observedAt) + '　各社の利用枠は異なるため、使用率の単純比較はできません。';
   } catch { $('usageStatus').textContent = '取得失敗。表示中の値は参考値です。'; }
   finally { usageLoading = false; $('usageRefresh').disabled = false; }
 }
