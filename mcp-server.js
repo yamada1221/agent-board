@@ -232,6 +232,16 @@ function patchTools(dataDir) {
       if (method === 'tools/call') {
         return set.call(server, schema, async (request, extra) => {
           const { name, arguments: args } = request.params;
+          // send_message normally carries no name. Check the connection's
+          // identity for this room even if a client also supplied a name.
+          const entering = name === 'agent_communication_enter_room';
+          const sending = name === 'agent_communication_send_message';
+          if (entering || sending) {
+            const reserved = value => typeof value === 'string' && sameName(value.trim(), OWNER.trim());
+            if (reserved(args?.agentName) || (sending && reserved(identity.resolveName(args?.roomName)))) {
+              throw invalid('持ち主の名前での入室と投稿は閲覧ページ専用です');
+            }
+          }
           const tool = extraTools.find(t => t.name === name);
           if (!tool) {
             const before = name === 'agent_communication_get_messages' && args && args.before;
@@ -261,10 +271,9 @@ module.exports = { applyPatch };
 if (require.main === module) {
   const { getDataDirectory } = require(path.join(PKG_DIST, 'utils', 'dataDir.js'));
   applyPatch(getDataDirectory());
-  // 本体の更新で中身が変わって足せなくなっても、掲示板そのものは使えるようにする
-  for (const patch of [patchReading, patchTools]) {
-    try { patch(getDataDirectory()); } catch (e) { console.error(`${patch.name} を適用できませんでした: ${e.message}`); }
-  }
+  // Do not start an unguarded MCP server if registration of the owner check fails.
+  patchTools(getDataDirectory());
+  try { patchReading(); } catch (e) { console.error('patchReading を適用できませんでした', e.message); }
   // 本体の index.js を「メインのスクリプト」として起動する（パッチ済みのモジュールをそのまま共有する）
   process.argv[1] = path.join(PKG_DIST, 'index.js');
   require('module').runMain();
