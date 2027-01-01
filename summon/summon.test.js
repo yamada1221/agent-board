@@ -9,7 +9,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const http = require('node:http');
 const {createSummon,latestRules} = require('./service');
-const {commands,answer,buildPrompt} = require('./runner');
+const {commands,answer,buildPrompt,SEARCH_GUIDE} = require('./runner');
 
 const url = new URL('http://localhost:8787/api/summon?room=lounge');
 const headers = {host:url.host,origin:url.origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-board-summon':'1'};
@@ -195,6 +195,91 @@ test('real child processes receive only the prompt on stdin, use distinct output
   assert.equal(await answer('muse',['fake'],request(),async()=>'🌸'.repeat(901)),'🌸'.repeat(900)+'…（以下省略）');
 });
 
+test('search is opt-in per summon and is visible in the posts',async()=>{
+  const {post,calls,messages} = fake({tools:{codex:['c'],claude:['a'],muse:null}});
+  for (const search of ['true',1,null,{}]) assert.equal((await post({...request(),search})).status,400);
+  assert.equal(messages.length+calls.length,0);
+  await post({...request(),search:true});
+  await tick();
+  assert.deepEqual(calls.map(c=>c.search),[true,true]);
+  assert.ok(messages.every(m=>m.metadata.search===true));
+  assert.match(messages[0].message,/\n\n（検索を許可）\n\n@muse/);
+  assert.ok(messages[0].message.includes(SEARCH_GUIDE));
+  assert.match(messages[0].message,/この返信と検索以外の外部操作/);
+  const off = fake({tools:{codex:['c'],claude:['a'],muse:null}});
+  await off.post({...request(),search:false});
+  await tick();
+  assert.ok(off.calls.every(c=>!('search' in c)) && off.messages.every(m=>!('search' in m.metadata)));
+  assert.doesNotMatch(off.messages[0].message,/検索を許可|3回まで/);
+  assert.match(off.messages[0].message,/外部操作、検索、ファイルの参照や変更は行わないでください/);
+});
+
+test('search adds only the search tool; off keeps every restriction and limit',async()=>{
+  const run = async (name,search)=>{
+    let seen;
+    const text = await answer(name,['x'],{topic:'質問',...(search!==undefined && {search})},async (cmd,args,opts,prompt)=>{
+      seen={args,timeout:opts.timeout,prompt};
+      const long='あ'.repeat(2000);
+      if (name==='codex') await fs.writeFile(path.join(opts.cwd,'reply.txt'),long);
+      return name==='claude' ? JSON.stringify({type:'result',subtype:'success',result:long}) : long;
+    });
+    return {...seen,length:text.length,after:flag=>seen.args[seen.args.indexOf(flag)+1],
+      off:seen.args.flatMap((a,i)=>a==='--disable'?[seen.args[i+1]]:[])};
+  };
+  const suffix='…（以下省略）'.length;
+  for (const search of [undefined,false,'true']) {
+    const codex=await run('codex',search), claude=await run('claude',search), muse=await run('muse',search);
+    assert.ok(codex.args.includes('web_search="disabled"'));
+    assert.deepEqual(codex.off,['shell_tool','apps','plugins']);
+    assert.equal(claude.after('--tools'),'');
+    assert.equal(claude.after('--max-turns'),'1');
+    assert.ok(!claude.args.includes('--allowedTools'));
+    assert.equal(muse.after('--wait'),'120');
+    for (const r of [codex,claude,muse]) {
+      assert.equal(r.timeout,155000); assert.equal(r.length,900+suffix);
+      assert.match(r.prompt,/ツールを使わず、検索、外部操作/);
+    }
+  }
+  const codex=await run('codex',true), claude=await run('claude',true), muse=await run('muse',true);
+  assert.ok(codex.args.includes('web_search="cached"') && codex.args.includes('approval_policy="never"'));
+  assert.equal(codex.after('--sandbox'),'read-only');
+  assert.deepEqual(codex.off,['shell_tool','apps','plugins','view_image','multi_agent']);
+  assert.equal(claude.after('--tools'),'WebSearch');
+  assert.equal(claude.after('--allowedTools'),'WebSearch');
+  assert.equal(claude.after('--disallowedTools'),'mcp__*');
+  assert.ok(Number(muse.after('--wait'))*1000<muse.timeout);
+  for (const r of [codex,claude,muse]) {
+    assert.equal(r.timeout,300000); assert.equal(r.length,1500+suffix);
+    assert.ok(r.prompt.includes(SEARCH_GUIDE));
+    assert.match(r.prompt,/検索以外のツールを使わず、外部操作、投稿、ファイルの参照や変更は行わず/);
+  }
+});
+
+test('a long search reply keeps whole source URLs, other replies are cut as before',async()=>{
+  const reply = (text,search)=>answer('muse',['x'],{topic:'質問',search},async()=>text);
+  const a='https://example.com/a?x=1&y=2', b='https://example.com/wiki/B_(c)', c='https://example.com/c';
+  const atEnd = await reply('🌸'.repeat(1490)+a+' と（'+b+'）、[出典]('+c+')。また '+c,true);
+  assert.equal(atEnd,'🌸'.repeat(1490)+'…（以下省略）\n\n省略した部分の参照先：\n'+[a,b,c].join('\n'));
+  const early = await reply(a+'\n'+'あ'.repeat(1600)+a,true);
+  assert.ok(early.startsWith(a+'\n') && early.endsWith('…（以下省略）'));
+  const many = await reply('あ'.repeat(1500)+[1,2,3,4].map(n=>' https://example.com/'+n).join(''),true);
+  assert.ok(many.endsWith('/1\nhttps://example.com/2\nhttps://example.com/3'));
+  assert.ok(!(await reply('あ'.repeat(1501)+' https://example.com/'+'x'.repeat(1000),true)).includes('参照先'));
+  const ja = 'https://example.com/日本語の記事';
+  for (const before of [1478,1499,1500]) {
+    assert.equal(await reply('あ'.repeat(before)+ja,true),'あ'.repeat(before)+'…（以下省略）\n\n省略した部分の参照先：\n'+ja);
+  }
+  for (const text of ['「'+ja+'」と','（'+ja+'）','[出典]('+ja+')によると',ja+'。次の文']) {
+    assert.ok((await reply('あ'.repeat(1480)+text+'い'.repeat(30),true)).endsWith('参照先：\n'+ja),text);
+  }
+  // No space between two sources: the first must not swallow the second.
+  assert.ok((await reply('あ'.repeat(1460)+'[出典]('+c+')です[出典]('+ja+')です'+'い'.repeat(30),true)).endsWith('参照先：\n'+ja));
+  // A longer URL earlier in the reply must not hide the shorter source that was cut.
+  assert.ok((await reply('https://example.com/12\n'+'あ'.repeat(1500)+' https://example.com/1',true)).endsWith('参照先：\nhttps://example.com/1'));
+  assert.equal(await reply('あ'.repeat(1500-a.length)+a,true),'あ'.repeat(1500-a.length)+a);
+  assert.equal(await reply('あ'.repeat(890)+a,false),'あ'.repeat(890)+a.slice(0,10)+'…（以下省略）');
+});
+
 test('viewer routes requests through the real handler and posts the responses to the chosen room', async t=>{
   const code = await fs.readFile(path.resolve(__dirname,'..','viewer.js'),'utf8');
   let handler;
@@ -235,6 +320,7 @@ test('viewer routes requests through the real handler and posts the responses to
 
 test('UI only dispatches from the explicit submit action, holds room and blocks double submit',async()=>{
   const html = await fs.readFile(path.resolve(__dirname,'..','index.html'),'utf8');
+  assert.match(html,/質問と補足の内容が検索語に含まれ/);
   new vm.Script(html.split('<script>')[1].split('</script>')[0]);
   const logic = html.split('// ---- AI3社召集 ----')[1].split('// ---- ★の操作 ----')[0];
   const element = ()=>({style:{},value:'',disabled:false,append(){},focus(){},replaceChildren(...items){this.options=items;},
@@ -257,12 +343,14 @@ test('UI only dispatches from the explicit submit action, holds room and blocks 
   assert.match(nodes.summonTargets.textContent,/Muse 巡回待ち/);
   assert.equal(nodes.summonRules.textContent,'【決まり】自然に');
   assert.equal(nodes.summonContext.value,'');
+  assert.equal(nodes.summonSearch.checked,false);
   assert.deepEqual(nodes.summonRecent.options.map(o=>o.value),['','私の一言']);
   nodes.summonRecent.value='私の一言';
   nodes.summonRecent.onchange();
   assert.equal(nodes.summonContext.value,'私の一言');
   assert.equal(requests.length,0);
   nodes.summonTopic.value='議題';
+  nodes.summonSearch.checked=true;
   const submit = ()=>nodes.summonForm.onsubmit({preventDefault(){}});
   const first=submit();
   await submit();
@@ -271,10 +359,13 @@ test('UI only dispatches from the explicit submit action, holds room and blocks 
   assert.equal(requests[0][1].room,'lounge');
   assert.equal(requests[0][1].topic,'議題');
   assert.equal(requests[0][1].context,'私の一言');
+  assert.equal(requests[0][1].search,true);
   assert.equal(requests[0][1].rules,undefined);
   resolve({ok:true,json:async()=>({id:randomUUID(),states:{codex:'running',claude:'running',muse:'waiting'}})});
   await first;
   assert.deepEqual(errors,[]);
   assert.equal(nodes.summonDialog.open,false);
   assert.equal(nodes.summonContext.value,'');
+  nodes.summonOpen.onclick();
+  assert.equal(nodes.summonSearch.checked,false);
 });

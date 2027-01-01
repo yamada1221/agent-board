@@ -1,5 +1,5 @@
 'use strict';
-const {commands, answer, replyGuide} = require('./runner');
+const {commands, answer, replyGuide, SEARCH_GUIDE} = require('./runner');
 const providers = ['codex','claude','muse'];
 const roomOK = name => typeof name === 'string' && /^[A-Za-z0-9_-]{1,50}$/.test(name);
 const idOK = id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
@@ -44,15 +44,16 @@ function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answe
     catch (err) { job.states[name] = err.message === 'timeout' ? 'timeout' : 'failed'; return; }
     try {
       await messaging.sendMessage({agentName:name,roomName:job.room,message:job.tag+' '+reply,
-        metadata:{summonId:job.id,replyTo:job.messageId,model:'召集・自動回答'}});
+        metadata:{summonId:job.id,replyTo:job.messageId,model:'召集・自動回答',...(question.search && {search:true})}});
       job.states[name]='posted';
     } catch { job.states[name]='postFailed'; }
   }
 
   async function start(body) {
-    const {id,room,topic,context=''} = body || {};
+    const {id,room,topic,context='',search=false} = body || {};
     if (!roomOK(room) || !idOK(id) || !validText(topic) || !topic.trim() || !validText(context))
       return reject(400,'ルームと質問、補足を確認してください（各700文字まで）。');
+    if (typeof search !== 'boolean') return reject(400,'検索の指定を確認してください。');
     const old = jobs.get(id);
     if (old) return old.room === room ? {status:200,body:view(old)} : reject(409,'召集IDが重複しています。');
     if (busy || now()-last < 20000) return reject(429,'召集処理中、または前回から20秒以内です。');
@@ -62,7 +63,7 @@ function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answe
       let rules;
       try { rules = latestRules(readRoom('readme').messages,owner); }
       catch { return reject(503,'readmeを読み取れませんでした。時間をおいて再度お試しください。'); }
-      const question = {topic,context:context.trim() ? context : '',rules};
+      const question = {topic,context:context.trim() ? context : '',rules,...(search && {search:true})};
       if (!await rooms.isUserInRoom(room,owner)) {
         await rooms.enterRoom(owner,room,{role:'owner',description:'このPCの持ち主（人間）'});
       }
@@ -70,11 +71,13 @@ function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answe
       const waiting = providers.filter(p=>!available[p]);
       const direct = providers.filter(p=>available[p]);
       const notice = waiting.length ? '\n\n'+waiting.map(p=>'@'+p).join(' ')+' 「'+tag+'」を付けて回答してください。\n'+
-        replyGuide(rules)+'\nこの返信以外の外部操作、検索、ファイルの参照や変更は行わないでください。' : '';
-      const message = tag+' '+topic+(question.context ? '\n\n【補足】\n'+question.context : '')+notice;
+        replyGuide(rules)+(search ? '\n'+SEARCH_GUIDE+'\nこの返信と検索以外の外部操作、ファイルの参照や変更は行わないでください。'
+          : '\nこの返信以外の外部操作、検索、ファイルの参照や変更は行わないでください。') : '';
+      const message = tag+' '+topic+(question.context ? '\n\n【補足】\n'+question.context : '')+
+        (search ? '\n\n（検索を許可）' : '')+notice;
       if (Array.from(message).length>10000) return reject(400,'【決まり】を含めた召集投稿が1万文字を超えています。');
       const result = await messaging.sendMessage({agentName:owner,roomName:room,
-        message,metadata:{summonId:id,targets:providers}});
+        message,metadata:{summonId:id,targets:providers,...(search && {search:true})}});
       last = now();
       const job = {id,room,tag,startedAt:last,messageId:result.messageId,
         states:Object.fromEntries(providers.map(p=>[p,available[p]?'running':'waiting']))};
