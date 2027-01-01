@@ -8,12 +8,13 @@ const validText = s => typeof s==='string' && s.length<=700 && s.isWellFormed() 
 
 // readRoom returns chronological messages. A new rules post replaces the old one,
 // including when the new section is empty. Never forward the following profile.
-function latestRules(messages) {
-  const post = messages.findLast(m => m.agentName==='yaoroz' && m.metadata?.type!=='system' &&
+function latestRules(messages, owner = 'yaoroz') {
+  const post = messages.findLast(m => m.agentName===owner && m.metadata?.type!=='system' &&
     typeof m.message==='string' && m.message.startsWith('【決まり】'));
   if (!post) return '';
-  const section = post.message.slice('【決まり】'.length).split(/^\s*【[^】\r\n]+】|【私について】/m,1)[0].trimEnd();
-  return section ? '【決まり】'+section : '';
+  // Match a heading only after a line break, never inside the first line.
+  const section = post.message.split(/[\r\n][^\S\r\n]*【[^】\r\n]+】/,1)[0].trimEnd();
+  return section === '【決まり】' ? '' : section;
 }
 
 function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answer,now=Date.now}) {
@@ -59,7 +60,7 @@ function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answe
     try {
       if (!await rooms.roomExists(room)) return reject(404,'ルームがありません。');
       let rules;
-      try { rules = latestRules(readRoom('readme').messages); }
+      try { rules = latestRules(readRoom('readme').messages,owner); }
       catch { return reject(503,'readmeを読み取れませんでした。時間をおいて再度お試しください。'); }
       const question = {topic,context:context.trim() ? context : '',rules};
       if (!await rooms.isUserInRoom(room,owner)) {
@@ -100,7 +101,7 @@ function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answe
       const job = Array.from(jobs.values()).reverse().find(j=>j.room===room);
       const status = {...view(job),busy,retryIn:Math.max(0,Math.ceil((last+20000-now())/1000))};
       if (url.searchParams.get('preview')==='1') {
-        try { status.rules = latestRules(readRoom('readme').messages); }
+        try { status.rules = latestRules(readRoom('readme').messages,owner); }
         catch { return reject(503,'readmeを読み取れませんでした。'); }
       }
       return {status:200,body:status};

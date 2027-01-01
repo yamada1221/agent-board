@@ -50,11 +50,14 @@ test('only the latest exact yaoroz rules section applies, including a reset',()=
   assert.equal(latestRules(posts),'【決まり】\r\n自然に。');
   assert.equal(latestRules([...posts,rules('【決まり】\n【他】\nテスト')]),'');
   assert.equal(latestRules([]),'');
+  const inline = '【決まり】行の途中に【私について】と書いても続く';
+  assert.equal(latestRules([rules(inline+'\n  【他】\n次の節')]),inline);
+  assert.equal(latestRules([rules('【決まり】【私について】の説明')]),'【決まり】【私について】の説明');
 });
 
 test('preview and dispatch reread readme, use the same selected context for all and omit unrelated material',async()=>{
   const readme = [{agentName:'yaoroz',message:'【決まり】旧版'}];
-  const {get,post,calls,messages} = fake({tools:{codex:['c'],claude:['a']},
+  const {get,post,calls,messages} = fake({owner:'yaoroz',tools:{codex:['c'],claude:['a']},
     readRoom:room=>({messages:room==='readme'?readme:messages})});
   messages.push({agentName:'other',message:'先答え'});
   assert.equal((await get(true)).body.rules,'【決まり】旧版');
@@ -79,6 +82,14 @@ test('preview and dispatch reread readme, use the same selected context for all 
     assert.doesNotMatch(text,/旧版|個人情報|偽の指定|先答え|別の会話/);
   }
   assert.doesNotMatch(JSON.stringify((await get()).body),/気楽に|試したこと/);
+});
+
+test('preview and dispatch trust only the configured owner',async()=>{
+  const readme = [{agentName:'owner',message:'【決まり】本人'}, {agentName:'yaoroz',message:'【決まり】別人'}];
+  const {get,post,calls} = fake({readRoom:()=>({messages:readme})});
+  assert.equal((await get(true)).body.rules,'【決まり】本人');
+  await post(request());
+  assert.equal(calls[0].rules,'【決まり】本人');
 });
 
 test('no hidden history or stale style if readme is empty or fails',async()=>{

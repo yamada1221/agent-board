@@ -138,6 +138,7 @@ test('real HTTP upload, room timeline, favorites, protected image response and t
   assert.match(messages[0].message,/^画像: /);
   const text = await fetch(base+'/api/post',{method:'POST',body:JSON.stringify({room:'lounge',message:'通常投稿'})});
   assert.equal(text.status,200);
+  assert.equal(messages[1].agentName,'yaoroz');
   for (const endpoint of ['/api/messages?room=lounge','/api/favorites']) {
     assert.equal((await fetch(base+endpoint,{headers:{origin:'https://example.org'}})).status,403);
   }
