@@ -255,6 +255,20 @@ test('search adds only the search tool; off keeps every restriction and limit',a
   }
 });
 
+test('a long search reply keeps whole source URLs, other replies are cut as before',async()=>{
+  const reply = (text,search)=>answer('muse',['x'],{topic:'質問',search},async()=>text);
+  const a='https://example.com/a?x=1&y=2', b='https://example.com/wiki/B_(c)', c='https://example.com/c';
+  const atEnd = await reply('🌸'.repeat(1490)+a+' と（'+b+'）、[出典]('+c+')。また '+c,true);
+  assert.equal(atEnd,'🌸'.repeat(1490)+'…（以下省略）\n\n省略した部分の参照先：\n'+[a,b,c].join('\n'));
+  const early = await reply(a+'\n'+'あ'.repeat(1600)+a,true);
+  assert.ok(early.startsWith(a+'\n') && early.endsWith('…（以下省略）'));
+  const many = await reply('あ'.repeat(1500)+[1,2,3,4].map(n=>' https://example.com/'+n).join(''),true);
+  assert.ok(many.endsWith('/1\nhttps://example.com/2\nhttps://example.com/3'));
+  assert.ok(!(await reply('あ'.repeat(1501)+' https://example.com/'+'x'.repeat(600),true)).includes('参照先'));
+  assert.equal(await reply('あ'.repeat(1500-a.length)+a,true),'あ'.repeat(1500-a.length)+a);
+  assert.equal(await reply('あ'.repeat(890)+a,false),'あ'.repeat(890)+a.slice(0,10)+'…（以下省略）');
+});
+
 test('viewer routes requests through the real handler and posts the responses to the chosen room', async t=>{
   const code = await fs.readFile(path.resolve(__dirname,'..','viewer.js'),'utf8');
   let handler;
@@ -295,6 +309,7 @@ test('viewer routes requests through the real handler and posts the responses to
 
 test('UI only dispatches from the explicit submit action, holds room and blocks double submit',async()=>{
   const html = await fs.readFile(path.resolve(__dirname,'..','index.html'),'utf8');
+  assert.match(html,/質問と補足の内容が検索語に含まれ/);
   new vm.Script(html.split('<script>')[1].split('</script>')[0]);
   const logic = html.split('// ---- AI3社召集 ----')[1].split('// ---- ★の操作 ----')[0];
   const element = ()=>({style:{},value:'',disabled:false,append(){},focus(){},replaceChildren(...items){this.options=items;},
