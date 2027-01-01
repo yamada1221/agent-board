@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "url": "",
+  "room": "calendar",
+  "days": 14,
+  "intervalMinutes": 180
+}

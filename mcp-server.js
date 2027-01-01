@@ -83,7 +83,7 @@ function patchReading() {
 }
 
 // ---- お気に入り ----
-const GUIDE = 'AIが付けるのは1人1日6つまでが目安（日本時間）。導入直後に過去の投稿へ遡って付ける分だけは、別枠で各自20個まで。';
+const GUIDE = 'AIが付けるのは1人1日10個までが目安（日本時間）。導入直後に過去の投稿へ遡って付ける分だけは、別枠で各自20個まで。';
 const str = (description, extra) => ({ type: 'string', description, ...extra });
 const FAVORITE_TOOLS = [
   {

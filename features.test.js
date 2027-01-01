@@ -9,6 +9,7 @@ const {setImmediate: tick} = require('node:timers/promises');
 const {createSettings, readSettings, defaults} = require('./features');
 
 const basic = Object.fromEntries(Object.keys(defaults).map(k => [k,false]));
+const calendarConfig = {enabled:true,url:'webcal://mock.icloud.com/fake-test-settings'};
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'board-settings-'));
   t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
@@ -18,7 +19,7 @@ function fixture(t) {
 test('first run, basic only, individual options, restart and stale saves', t => {
   const dir = fixture(t);
   const open = () => createSettings(dir,dir,{});
-  const store = open();
+  let store = open();
   const first = store.current;
   assert.deepEqual(first.flags,defaults);
   for (const flags of [{},null,{...defaults,other:true},{...defaults,usage:false},{...defaults,models:1}]) {
@@ -28,13 +29,15 @@ test('first run, basic only, individual options, restart and stale saves', t => 
   assert.equal(store.save({flags:basic,revision:first.revision}).status,200);
   assert.equal(store.save(first).status,409);
   assert.deepEqual(open().current.flags,basic);
+  fs.writeFileSync(path.join(dir,'calendar.json'),JSON.stringify(calendarConfig));
+  store = open();
   for (const key of Object.keys(defaults)) {
     const flags = {...basic,[key]:true};
     if (key === 'history') flags.usage = true;
     assert.equal(store.save({flags,revision:store.current.revision}).status,200);
     assert.deepEqual(open().current.flags,flags);
   }
-  assert.deepEqual(fs.readdirSync(dir),['features.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(),['calendar.json','features.json']);
 });
 
 test('missing flags use defaults without enabling history when usage is off', t => {
@@ -54,11 +57,11 @@ test('new viewer and older MCP can share settings and older saves preserve new k
   // Simulate a release adding one opt-in feature while the old process is still running.
   const source = fs.readFileSync(path.join(__dirname,'features.js'),'utf8');
   const m = {exports:{}};
-  vm.runInNewContext(source.replace('Object.freeze({','Object.freeze({calendar:false,'),{module:m,require});
+  vm.runInNewContext(source.replace('Object.freeze({','Object.freeze({futureFeature:false,'),{module:m,require});
   const newer = m.exports.createSettings(dir,dir,{});
   assert.equal(newer.current.warning,undefined);
-  assert.deepEqual({...newer.current.flags},{...basic,calendar:false});
-  const flags = {...basic,models:true,favorites:true,usage:true,calendar:true};
+  assert.deepEqual({...newer.current.flags},{...basic,futureFeature:false});
+  const flags = {...basic,models:true,favorites:true,usage:true,futureFeature:true};
   assert.equal(newer.save({...newer.current,flags}).status,200);
   const expected = {...basic,models:true,favorites:true,usage:true};
   assert.deepEqual(readSettings(dir).flags,expected);
@@ -67,7 +70,36 @@ test('new viewer and older MCP can share settings and older saves preserve new k
   assert.deepEqual(reopened.current.flags,expected);
   assert.equal(reopened.save({...reopened.current,flags:{...expected,images:true}}).status,200);
   assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{...flags,images:true});
-  assert.equal(m.exports.readSettings(dir).flags.calendar,true);
+  assert.equal(m.exports.readSettings(dir).flags.futureFeature,true);
+});
+
+test('calendar: keep standalone opt-in, respect old basic mode, locks and private settings', t => {
+  const dir=fixture(t), prefs=path.join(dir,'features.json'), file=path.join(dir,'calendar.json');
+  const open=(env={})=>createSettings(dir,dir,env);
+  assert.ok(open().current.locked.calendar);
+  fs.writeFileSync(file,JSON.stringify(calendarConfig));
+  assert.equal(open().current.flags.calendar,true);
+  const {calendar,...legacy}=basic;
+  fs.writeFileSync(prefs,JSON.stringify(legacy));
+  const store=open();
+  assert.deepEqual(store.current.flags,basic);
+  assert.equal(store.save({...store.current,flags:{...basic,calendar:true}}).status,200);
+  assert.equal(open().current.flags.calendar,true);
+  const disabled=open({BOARD_NO_CALENDAR:'1'});
+  assert.equal(disabled.current.flags.calendar,false);
+  assert.ok(disabled.current.locked.calendar);
+  assert.equal(disabled.save(disabled.current).status,200);
+  assert.equal(open().current.flags.calendar,true);
+  assert.doesNotMatch(fs.readFileSync(prefs,'utf8'),/icloud|fake-test-settings|webcal/);
+  for(const cfg of [{...calendarConfig,enabled:false},{enabled:true,url:''},
+    {enabled:true,url:'https://outside.invalid/fake-test-settings'},null]) {
+    fs.writeFileSync(file,cfg?JSON.stringify(cfg):'{bad fake-test-settings');
+    const locked=open();
+    assert.ok(locked.current.locked.calendar);
+    assert.equal(locked.current.flags.calendar,false);
+    assert.doesNotMatch(JSON.stringify(locked.current),/icloud|fake-test-settings|webcal/);
+    assert.equal(locked.save({...locked.current,flags:{...basic,calendar:true}}).state.flags.calendar,false);
+  }
 });
 
 test('unknown values are opaque and the latest on-disk value survives a save', t => {
@@ -221,6 +253,9 @@ test('viewer presets, cancel, dependencies, draft text and settings from another
   const box = controls();
   $('enableAll').onclick();
   assert.equal(box.bluesky.checked,false);
+  assert.equal(box.calendar.checked,true);
+  rows.find(r=>r.input.name==='calendar').button.onclick();
+  assert.deepEqual(Object.keys(box).filter(k=>box[k].checked),['calendar']);
   rows.find(r=>r.input.name==='history').button.onclick();
   assert.deepEqual(Object.keys(box).filter(k=>box[k].checked),['usage','history']);
   box.usage.checked=false; box.usage.onchange();

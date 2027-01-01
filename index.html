@@ -69,7 +69,12 @@
   header .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 12px; }
   #summonStatus { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; padding: 8px 18px; background: var(--me); }
   #summonTargets { font-size: 13px; margin: 12px 0; }
-  #summonTopic { box-sizing: border-box; width: 100%; min-height: 100px; }
+  #summonForm label { font-size: 14px; font-weight: 600; }
+  #summonForm textarea { display: block; margin-bottom: 12px; min-height: 76px; }
+  #summonRecent { width: 100%; margin-top: 6px; }
+  #summonForm details { margin: 8px 0 12px; font-size: 13px; }
+  #summonForm summary { cursor: pointer; }
+  #summonRules { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 8px; margin-top: 6px; }
   #summonOpen { white-space: nowrap; }
   @media (max-width: 640px) { header { flex-wrap: wrap; } header .tools { justify-content: flex-start; } }
   #favlist { flex: 1; overflow-y: auto; padding: 16px 20px; }
@@ -196,9 +201,14 @@
     <form id="summonForm">
       <h2 id="summonHeading">AI3社召集</h2>
       <div id="summonTargets"></div>
-      <p>議題をこのルームに投稿し、各AIに1回ずつ回答を求めます。直接呼び出すAIには議題だけを送り、各社の利用枠を消費します。巡回待ちのAIにはメンションを残します。</p>
-      <label for="summonTopic">議題</label>
-      <textarea id="summonTopic" required maxlength="700" autofocus placeholder="例　この掲示板の使い勝手を改善する案を1つずつ挙げてください。"></textarea>
+      <p>質問と補足、各AIの回答はこのルームで共有されます。会話履歴や他のAIの回答は自動で送りません。</p>
+      <label for="summonTopic">質問（700文字まで）</label>
+      <textarea id="summonTopic" required maxlength="700" autofocus placeholder="普段と同じように質問してください。"></textarea>
+      <label for="summonContext">補足（任意・700文字まで）</label>
+      <select id="summonRecent" aria-label="自分の投稿を補足に追加" hidden></select>
+      <textarea id="summonContext" maxlength="700" placeholder="共有してよい前提、試したこと、判断してほしい点や期限、直前の一言など"></textarea>
+      <details><summary>readme から渡す話し方・書き方の決まり</summary><div id="summonRules"></div></details>
+      <p>各AIに質問原文、補足、送信時点の yaoroz の最新の【決まり】欄を渡します。直接呼び出すと各社の利用枠を消費します。巡回待ちのAIがいれば、決まりも召集投稿に載せます。</p>
       <div class="btns"><button type="button" class="plain" id="summonCancel">閉じる</button><button id="summonGo" disabled>投稿して召集</button></div>
     </form>
   </dialog>
@@ -393,7 +403,8 @@ $('featuresOpen').onclick = () => {
     ['summon','AI3社召集','議題を投稿して各AIに回答を依頼'],
     ['usage','AI使用量','各社の残り利用枠を確認'],
     ['history','使用量の履歴', settings.noPoll ? '取得時に記録（AI使用量もオン）' : '5分ごとに自動取得・記録（AI使用量もオン）'],
-    ['bluesky','Bluesky転記','bluesky.json で指定したアカウントの公開投稿を自動取得']
+    ['bluesky','Bluesky転記','bluesky.json で指定したアカウントの公開投稿を自動取得'],
+    ['calendar','カレンダー転記','iCloudの予定名と日時を指定ルームのAIと共有（オフにしても投稿は残ります）']
   ];
   $('featureRows').textContent = '';
   for (const [key,name,note] of choices) {
@@ -648,10 +659,12 @@ async function checkSummon(room) {
   const serial = ++summonSerial;
   if (!features.summon || !room || room !== current || listMode) return;
   try {
-    const data = await api('/api/summon?room='+encodeURIComponent(room));
+    const preview = summonRoom === room && $('summonDialog').open;
+    const data = await api('/api/summon?room='+encodeURIComponent(room)+(preview?'&preview=1':''));
     if (serial !== summonSerial || room !== current || listMode) return;
     showSummon(data);
     if (summonRoom === room && $('summonDialog').open) {
+      $('summonRules').textContent = data.rules || '該当する決まりはありません。';
       $('summonTargets').textContent = Object.entries(data.available).map(([name,direct]) =>
         summonNames[name] + (direct ? ' 呼び出し' : ' 巡回待ち')).join('　');
       if (data.busy) $('summonTargets').textContent += '　前の召集を処理中です。';
@@ -672,10 +685,28 @@ async function checkSummon(room) {
 }
 $('summonOpen').onclick = () => {
   if (!current || summonSending) return;
-  if (summonRoom !== current) $('summonTopic').value = '';
+  const context = $('summonContext'), recent = $('summonRecent');
+  if (summonRoom !== current) $('summonTopic').value = context.value = '';
+  const posts = view.room===current ? view.messages.filter(m=>m.agentName===me && !isSystem(m) &&
+    !m.metadata?.summonId && !m.metadata?.images?.length && !m.previews?.length && m.message?.trim()).slice(-5).reverse() : [];
+  recent.hidden = !posts.length;
+  recent.replaceChildren(new Option('このルームの自分の投稿を補足に追加…',''));
+  for (const m of posts) {
+    const text = m.message.replace(/\s+/g,' ');
+    recent.add(new Option(text.length>50 ? text.slice(0,50)+'…' : text,m.message));
+  }
+  recent.onchange = () => {
+    if (!recent.value) return;
+    const next = context.value ? context.value+'\n'+recent.value : recent.value;
+    recent.value = '';
+    if (next.length>context.maxLength) return fail(Error('補足が700文字を超えます。必要な部分だけ貼り付けてください。'));
+    context.value = next;
+    context.focus();
+  };
   summonRoom = current;
   $('summonHeading').textContent = '# '+current+' にAI3社を召集';
   $('summonTargets').textContent = '呼び出し方法を確認中…';
+  $('summonRules').textContent = 'readme を確認中…';
   $('summonGo').disabled = true;
   $('summonDialog').showModal();
   checkSummon(current);
@@ -683,17 +714,17 @@ $('summonOpen').onclick = () => {
 $('summonCancel').onclick = () => $('summonDialog').close();
 $('summonForm').onsubmit = async e => {
   e.preventDefault();
-  const room = summonRoom, topic = $('summonTopic').value.trim();
-  if (!room || room !== current || !topic || summonSending || $('summonGo').disabled) return;
+  const room = summonRoom, topic = $('summonTopic').value, context = $('summonContext').value;
+  if (!room || room !== current || !topic.trim() || summonSending || $('summonGo').disabled) return;
   summonSending = true;
-  $('summonGo').disabled = $('summonTopic').disabled = true;
+  $('summonGo').disabled = $('summonTopic').disabled = $('summonContext').disabled = $('summonRecent').disabled = true;
   try {
     const res = await fetch('/api/summon',{method:'POST',headers:{'Content-Type':'application/json','X-Board-Summon':'1'},
-      body:JSON.stringify({room,topic,id:crypto.randomUUID()})});
+      body:JSON.stringify({room,topic,context,id:crypto.randomUUID()})});
     const r = await res.json();
     if (!res.ok || r.error) throw Error(r.error || '召集できませんでした。');
     $('summonDialog').close();
-    $('summonTopic').value = '';
+    $('summonTopic').value = $('summonContext').value = '';
     if (current === room && !listMode) {
       showSummon(r);
       if (focus || $('favonly').checked) openRoom(room);
@@ -702,7 +733,7 @@ $('summonForm').onsubmit = async e => {
   } catch (err) { fail(err); }
   finally {
     summonSending = false;
-    $('summonTopic').disabled = false;
+    $('summonTopic').disabled = $('summonContext').disabled = $('summonRecent').disabled = false;
     checkSummon(current);
   }
 };

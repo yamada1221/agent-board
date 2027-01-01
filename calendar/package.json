@@ -1,0 +1,6 @@
+{
+  "name": "agent-board-calendar",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "node-ical": "0.28.0" }
+}
