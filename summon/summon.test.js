@@ -264,7 +264,18 @@ test('a long search reply keeps whole source URLs, other replies are cut as befo
   assert.ok(early.startsWith(a+'\n') && early.endsWith('…（以下省略）'));
   const many = await reply('あ'.repeat(1500)+[1,2,3,4].map(n=>' https://example.com/'+n).join(''),true);
   assert.ok(many.endsWith('/1\nhttps://example.com/2\nhttps://example.com/3'));
-  assert.ok(!(await reply('あ'.repeat(1501)+' https://example.com/'+'x'.repeat(600),true)).includes('参照先'));
+  assert.ok(!(await reply('あ'.repeat(1501)+' https://example.com/'+'x'.repeat(1000),true)).includes('参照先'));
+  const ja = 'https://example.com/日本語の記事';
+  for (const before of [1478,1499,1500]) {
+    assert.equal(await reply('あ'.repeat(before)+ja,true),'あ'.repeat(before)+'…（以下省略）\n\n省略した部分の参照先：\n'+ja);
+  }
+  for (const text of ['「'+ja+'」と','（'+ja+'）','[出典]('+ja+')によると',ja+'。次の文']) {
+    assert.ok((await reply('あ'.repeat(1480)+text+'い'.repeat(30),true)).endsWith('参照先：\n'+ja),text);
+  }
+  // No space between two sources: the first must not swallow the second.
+  assert.ok((await reply('あ'.repeat(1460)+'[出典]('+c+')です[出典]('+ja+')です'+'い'.repeat(30),true)).endsWith('参照先：\n'+ja));
+  // A longer URL earlier in the reply must not hide the shorter source that was cut.
+  assert.ok((await reply('https://example.com/12\n'+'あ'.repeat(1500)+' https://example.com/1',true)).endsWith('参照先：\nhttps://example.com/1'));
   assert.equal(await reply('あ'.repeat(1500-a.length)+a,true),'あ'.repeat(1500-a.length)+a);
   assert.equal(await reply('あ'.repeat(890)+a,false),'あ'.repeat(890)+a.slice(0,10)+'…（以下省略）');
 });
