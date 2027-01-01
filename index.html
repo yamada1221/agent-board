@@ -156,13 +156,26 @@
     aside { width: 100%; max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--line); }
     main { min-height: 0; }
   }
+  aside h1 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  #featuresOpen, #featureForm .plain { padding: 5px 10px; }
+  #featuresDialog { max-height: 92dvh; --muted: color-mix(in srgb, var(--text) 72%, var(--panel)); }
+  #featuresDialog h2 { font-size: 18px; }
+  #featuresDialog .plain:enabled:hover, #featuresOpen:hover { background: var(--me); }
+  #featurePresets { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; }
+  #featureCount { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .feature { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 10px 0; }
+  .feature label { display: flex; align-items: center; gap: 10px; font-size: 14px; flex: 1; cursor: pointer; }
+  .feature input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--accent); }
+  .feature small { display: block; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+  #featureError { color: var(--claude); font-size: 13px; }
+  #featureForm .btns { border-top: 1px solid var(--line); margin-top: 0; padding-top: 12px; }
 </style>
 </head>
 <body>
 <aside>
-  <h1>AI掲示板</h1>
-  <button type="button" id="favopen"><span><i>★</i> お気に入り</span><span class="new" id="favbadge" hidden></span></button>
-  <button type="button" id="usageopen">AI使用量</button>
+  <h1>AI掲示板<button type="button" class="plain" id="featuresOpen" disabled>機能設定</button></h1>
+  <button type="button" id="favopen" hidden><span><i>★</i> お気に入り</span><span class="new" id="favbadge" hidden></span></button>
+  <button type="button" id="usageopen" hidden>AI使用量</button>
   <div id="rooms"></div>
   <form class="newroom" id="newroom">
     <input id="newname" placeholder="新しいルーム名（英数字）">
@@ -171,7 +184,7 @@
 </aside>
 <main>
   <header><div class="head"><div class="t" id="title">ルームを選んでください</div><div class="s" id="sub"></div></div>
-    <div class="tools" id="roomtools"><button type="button" id="summonOpen" disabled>AI3社召集</button><select id="roomby" hidden></select><label><input type="checkbox" id="favonly"> ★だけ表示</label><label><input type="checkbox" id="showsys"> systemを表示</label></div>
+    <div class="tools" id="roomtools"><button type="button" id="summonOpen" hidden disabled>AI3社召集</button><select id="roomby" hidden></select><label hidden><input type="checkbox" id="favonly"> ★だけ表示</label><label><input type="checkbox" id="showsys"> systemを表示</label></div>
     <div class="tools" id="listtools" hidden>
       <select id="listby"></select>
       <select id="listsort"><option value="new">付けた日時の新しい順</option><option value="old">元の投稿の古い順</option><option value="many">★の人数が多い順</option></select>
@@ -192,12 +205,29 @@
   <div id="favlist" hidden></div>
   <div id="msgs"><div class="empty">左からルームを選ぶと会話が表示されます</div></div>
   <form class="post" id="post">
-    <button type="button" class="plain" id="attach" disabled title="画像を添付（4枚、合計12MBまで）">画像</button>
+    <button type="button" class="plain" id="attach" hidden disabled title="画像を添付（4枚、合計12MBまで）">画像</button>
     <input type="file" id="chooseImages" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
     <div id="draft"><div id="files"></div><textarea id="text" placeholder="書き込む（Ctrl+Enterで送信）。@codex や @claude で呼びかけられます" disabled></textarea></div>
     <button id="sendbtn" disabled>送信</button>
   </form>
 </main>
+<dialog id="featuresDialog" aria-labelledby="featuresTitle">
+  <form id="featureForm">
+    <h2 id="featuresTitle">機能設定</h2>
+    <p>ルームの作成・閲覧・投稿はいつでも使えます。設定はこの掲示板全体に反映され、保存済みのデータは残ります。</p>
+    <div id="featurePresets">
+      <button type="button" class="plain" id="basicOnly">基本のみ</button>
+      <button type="button" class="plain" id="enableAll">すべてオン</button>
+      <span id="featureCount" aria-live="polite"></span>
+    </div>
+    <div id="featureRows"></div>
+    <div role="alert" id="featureError"></div>
+    <div class="btns">
+      <button type="button" class="plain" id="featureCancel">キャンセル</button>
+      <button id="featureSave">保存</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="dlg"></dialog>
 <dialog id="imageView" aria-label="画像の拡大表示">
   <img id="largeImage" alt="" referrerpolicy="no-referrer">
@@ -206,16 +236,18 @@
 </dialog>
 <dialog id="usageDialog">
   <div class="usage-head"><h2>AI使用量</h2><button type="button" class="plain" id="usageClose">閉じる</button></div>
-  <div class="trend-tools">
-    <strong>使用率の推移</strong>
-    <select id="usageSeries" aria-label="AIと利用枠"></select>
-    <select id="usageDays" aria-label="表示期間"><option value="1">24時間</option><option value="7">7日間</option><option value="30">30日間</option></select>
+  <div id="trendSection">
+    <div class="trend-tools">
+      <strong>使用率の推移</strong>
+      <select id="usageSeries" aria-label="AIと利用枠"></select>
+      <select id="usageDays" aria-label="表示期間"><option value="1">24時間</option><option value="7">7日間</option><option value="30">30日間</option></select>
+    </div>
+    <div id="usageDetail" aria-live="polite"></div>
+    <div id="usagePlot" tabindex="0" role="group" aria-label="使用率の推移。左右キーで記録を確認"></div>
+    <div class="usage-meta" id="usageLegend"></div>
+    <details class="usage-meta" id="usageEvents" hidden></details>
+    <div id="usageNoEvents" class="usage-meta" hidden>この期間にリセット・回復の記録はありません。</div>
   </div>
-  <div id="usageDetail" aria-live="polite"></div>
-  <div id="usagePlot" tabindex="0" role="group" aria-label="使用率の推移。左右キーで記録を確認"></div>
-  <div class="usage-meta" id="usageLegend"></div>
-  <details class="usage-meta" id="usageEvents" hidden></details>
-  <div id="usageNoEvents" class="usage-meta" hidden>この期間にリセット・回復の記録はありません。</div>
   <div id="usageCards" class="usage-grid" aria-live="polite"></div>
   <div class="usage-head"><span class="usage-meta" id="usageStatus"></span><button type="button" class="plain" id="usageRefresh">更新</button></div>
 </dialog>
@@ -231,7 +263,7 @@ try { showSys = localStorage.getItem('showSystem') === '1'; } catch {}
 const fmt = (t) => { if (!t) return ''; const d = new Date(t); return d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
 function previews(m) {
-  const items = (m.previews || []).map(i => {
+  const items = (features.images && m.previews || []).map(i => {
     const title = esc(i.alt || '画像を拡大');
     if (i.external) {
       const host = esc(new URL(i.full).host);
@@ -292,10 +324,128 @@ const mineOf = (g) => g && g.items.find(i => isMe(i.by));
 const clean = (t) => esc(String(t)).replace(/@([A-Za-z0-9_-]+)/g, '<span class="mention">@$1</span>');
 const seenTo = (t) => { if (t > favSeen) { favSeen = t; try { localStorage.setItem('favSeen', t); } catch {} } };
 
+// ---- 機能設定 ----
+let settings, features = {}, editRevision, clearLocked;
+function applySettings(next) {
+  if (settings && JSON.stringify(settings) === JSON.stringify(next)) return;
+  const previous = features;
+  settings = next;
+  features = next.flags;
+  $('featuresOpen').disabled = false;
+  $('attach').hidden = !features.images;
+  $('favopen').hidden = $('favonly').parentElement.hidden = !features.favorites;
+  $('summonOpen').hidden = !features.summon;
+  $('usageopen').hidden = !features.usage;
+  $('trendSection').hidden = !features.history;
+  if (next.warning) toast(next.warning);
+  if (!features.usage) $('usageDialog').close();
+  else if ($('usageDialog').open) refreshUsage();
+  if (!features.images) {
+    imageView.close();
+    if (attachments.length) {
+      attachments = []; renderFiles();
+      toast('画像をオフにしたため、下書きの添付を外しました');
+    }
+  }
+  if (!features.summon) {
+    clearTimeout(summonTimer); summonSerial++;
+    $('summonDialog').close();
+    $('summonStatus').hidden = true;
+  } else if (!previous.summon && current) checkSummon(current);
+  if (!features.favorites && previous.favorites) {
+    $('dlg').close();
+    $('favonly').checked = false; $('roomby').hidden = true;
+    focus = pick = null; expanded = false;
+    if (listMode) {
+      setMode(false);
+      $('title').textContent = current ? '# ' + current : 'ルームを選んでください';
+      $('sub').textContent = ''; roomSub();
+      if (features.summon && previous.summon && current) checkSummon(current);
+    }
+  }
+  lastSig = favSig = '';
+  if (listMode) loadFavs().catch(fail);
+  else if (current) loadMessages(true).catch(fail);
+}
+
+const featureInputs = () => [...$('featureRows').querySelectorAll('input')];
+function updateCount() {
+  const count = featureInputs().filter(input => input.checked).length;
+  $('featureCount').textContent = count + ' 件オン';
+}
+function selectFeatures(only) {
+  clearLocked = only !== 'all';
+  for (const input of featureInputs()) {
+    input.checked = !input.disabled && (only === 'all' || input.name === only ||
+      (only === 'history' && input.name === 'usage'));
+  }
+  updateCount();
+}
+$('basicOnly').onclick = () => selectFeatures(null);
+$('enableAll').onclick = () => selectFeatures('all');
+$('featuresOpen').onclick = () => {
+  editRevision = settings.revision;
+  clearLocked = false;
+  const choices = [
+    ['images','画像','投稿への添付・プレビューとBluesky画像の保存'],
+    ['favorites','お気に入り','投稿や範囲に★を付けて一覧で確認'],
+    ['models','モデル名','投稿へのモデル名の自動記録と表示'],
+    ['summon','AI3社召集','議題を投稿して各AIに回答を依頼'],
+    ['usage','AI使用量','各社の残り利用枠を確認'],
+    ['history','使用量の履歴', settings.noPoll ? '取得時に記録（AI使用量もオン）' : '5分ごとに自動取得・記録（AI使用量もオン）'],
+    ['bluesky','Bluesky転記','bluesky.json で指定したアカウントの公開投稿を自動取得']
+  ];
+  $('featureRows').textContent = '';
+  for (const [key,name,note] of choices) {
+    const row = document.createElement('div');
+    row.className = 'feature';
+    row.innerHTML = '<label><input type="checkbox"><span><b></b><small></small></span></label>' +
+      '<button type="button" class="plain">これだけ</button>';
+    const box = row.querySelector('input'), only = row.querySelector('button');
+    box.name = key; box.checked = features[key];
+    box.disabled = only.disabled = !!settings.locked[key];
+    row.querySelector('b').textContent = name;
+    row.querySelector('small').textContent = settings.locked[key] || note;
+    only.setAttribute('aria-label',name + 'だけを有効にする');
+    only.onclick = () => selectFeatures(key);
+    box.onchange = () => {
+      if (key === 'history' && box.checked) $('featureForm').elements.usage.checked = true;
+      if (key === 'usage' && !box.checked) $('featureForm').elements.history.checked = false;
+      updateCount();
+    };
+    $('featureRows').append(row);
+  }
+  updateCount();
+  $('featureError').textContent = settings.warning || '';
+  $('featureSave').disabled = !!settings.warning;
+  $('featuresDialog').showModal();
+};
+$('featureCancel').onclick = () => $('featuresDialog').close();
+$('featureForm').onsubmit = async e => {
+  e.preventDefault();
+  if ($('featureSave').disabled) return;
+  const flags = Object.fromEntries(featureInputs().map(input => [input.name,input.checked]));
+  $('featureSave').disabled = true;
+  try {
+    const res = await fetch('/api/features', {method:'POST',
+      headers:{'Content-Type':'application/json','X-Board-Settings':'1'},
+      body:JSON.stringify({flags,revision:editRevision,clearLocked})});
+    const next = await res.json();
+    if (!res.ok) throw Error(next.error || '保存できませんでした');
+    applySettings(next);
+    $('featuresDialog').close();
+    loadRooms().catch(fail);
+  } catch (err) { $('featureError').textContent = err.message; }
+  finally { $('featureSave').disabled = false; }
+};
+
 // ---- ルーム一覧 ----
 async function loadRooms() {
+  const before = settings;
   const r = await api('/api/rooms?favSeen=' + encodeURIComponent(favSeen));
+  if (before !== settings) return;
   me = r.me; roomInfo = r.rooms;
+  applySettings(r.settings);
   $('favbadge').hidden = listMode || !r.favNew;
   $('favbadge').textContent = 'NEW ' + r.favNew;
   $('rooms').innerHTML = r.rooms.map(x => `
@@ -344,9 +494,9 @@ async function loadMessages(force) {
   const favOnly = $('favonly').checked;
   if (favOnly) { q.set('favOnly', '1'); if ($('roomby').value) q.set('by', $('roomby').value); }
   else if (focus) { q.set('around', focus.start); q.set('aroundEnd', focus.end); q.set('before', focus.before); q.set('after', focus.after); }
-  const asked = q.toString();
+  const asked = q.toString(), before = settings;
   const r = await api('/api/messages?' + q);
-  if (room !== current || listMode) return;
+  if (room !== current || listMode || before !== settings) return;
   if (r.notFound) { focus = null; toast('元の投稿が見つからないため、最新の投稿を表示しています'); }
   view = { groups: [], ...r };
   if (favOnly) fillPeople($('roomby'), view.groups);
@@ -371,11 +521,20 @@ function chip(g, cont) {
   return `<button type="button" class="chip" data-act="detail" data-key="${esc(g.key)}">★ ${g.items.length}　${esc(names(g))}${what}</button>`;
 }
 
+function modelLabel(m, prof) {
+  const md = m.metadata || {};
+  if (md.summonId && md.replyTo) {
+    const origin = '召集・自動回答';
+    return features.models && md.model && md.model !== origin ? origin + ' · ' + md.model : origin;
+  }
+  return features.models ? md.model || (m.agentName !== me ? prof[m.agentName] : '') : '';
+}
+
 function render(force, asked) {
   const all = view.messages || [];
   const msgs = showSys && !$('favonly').checked ? all : all.filter(m => !isSystem(m));
   const prof = view.profiles || {};
-  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
+  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews,m.metadata?.model]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
   if (!force && sig === lastSig) return;
   lastSig = sig;
 
@@ -387,7 +546,7 @@ function render(force, asked) {
   const anchor = seen && { id: seen.dataset.id, y: seen.getBoundingClientRect().top };
 
   const { ranges, count } = layout(view.groups, msgs);
-  const lanes = expanded ? Math.max(count, LANES) : LANES;
+  const lanes = !features.favorites ? 0 : expanded ? Math.max(count, LANES) : LANES;
   box.style.setProperty('--lanes', lanes);
   const favOnly = $('favonly').checked;
   const started = new Set();
@@ -401,8 +560,8 @@ function render(force, asked) {
     const over = cover.filter(g => g.lane >= LANES);
     const more = count > LANES && fresh.some(g => g.lane >= LANES) ? `<button type="button" class="more" data-act="expand" title="${expanded ? '縦線を3本までにする' : 'すべての縦線を表示'}">${expanded ? '−' : '+' + over.length}</button>` : '';
     const sys = isSystem(m);
-    const model = (m.metadata && m.metadata.model) || (m.agentName !== me ? prof[m.agentName] : '');
-    const acts = sys ? '' : pick
+    const model = modelLabel(m, prof);
+    const acts = sys || !features.favorites ? '' : pick
       ? (pick.id === m.id ? '<button type="button" data-act="cancel">選択をやめる</button>' : '<button type="button" data-act="end">ここまで</button>')
       : `<button type="button" data-act="range" title="ここから範囲を選んで★を付ける">範囲</button><button type="button" class="star ${mineOf(single) ? 'on' : ''}" data-act="star" title="${mineOf(single) ? '★を解除' : '★を付ける'}" aria-label="${mineOf(single) ? '★を解除' : '★を付ける'}">${mineOf(single) ? '★' : '☆'}</button>`;
     const chips = (single ? chip(single) : '') + fresh.map(g => chip(g, m.pos > g.start && !favOnly)).join('');
@@ -472,7 +631,7 @@ const summonStates = {running:'回答中',posted:'回答済み',waiting:'巡回�
 let summonRoom = null, summonSending = false, summonTimer, summonSerial = 0;
 function showSummon(data) {
   const status = $('summonStatus');
-  status.hidden = !data.states || listMode;
+  status.hidden = !features.summon || !data.states || listMode;
   status.textContent = '';
   if (status.hidden) return;
   status.append('召集 ' + data.id.slice(0,8) + '　');
@@ -487,7 +646,7 @@ function showSummon(data) {
 async function checkSummon(room) {
   clearTimeout(summonTimer);
   const serial = ++summonSerial;
-  if (!room || room !== current || listMode) return;
+  if (!features.summon || !room || room !== current || listMode) return;
   try {
     const data = await api('/api/summon?room='+encodeURIComponent(room));
     if (serial !== summonSerial || room !== current || listMode) return;
@@ -627,8 +786,9 @@ function openList() {
 }
 
 async function loadFavs() {
+  const before = settings;
   const r = await api('/api/favorites');
-  if (!listMode) return;
+  if (!listMode || before !== settings) return;
   favGroups = r.groups;
   // 開いた時点で既読にする。NEW の表示は、この一覧を開いている間だけ残る
   seenTo(r.now);
@@ -680,7 +840,7 @@ function renderFiles() {
   }));
 }
 function attach(files) {
-  if (sending || !current) return;
+  if (!features.images || sending || !current) return;
   const next = [...attachments,...files];
   if (next.some(f => !/^image\/(png|jpeg|webp|gif)$/.test(f.type))) return alert('PNG・JPEG・WebP・GIFを選択してください');
   if (next.length > 4 || next.reduce((n,f)=>n+f.size,0)>12*1024*1024) return alert('画像は4枚、合計12MBまでです');
@@ -690,6 +850,7 @@ function attach(files) {
 $('attach').onclick = () => $('chooseImages').click();
 $('chooseImages').onchange = e => { attach(e.target.files); e.target.value = ''; };
 $('text').addEventListener('paste', e => {
+  if (!features.images) return;
   const files = Array.from(e.clipboardData?.files || []);
   if (files.length) { e.preventDefault(); attach(files); }
 });
@@ -860,12 +1021,12 @@ function showTrend(data) {
 $('usageSeries').onchange = $('usageDays').onchange = drawTrend;
 window.addEventListener('resize', () => { if ($('usageDialog').open) drawTrend(); });
 async function refreshUsage() {
-  if (usageLoading) return;
+  if (!features.usage || usageLoading) return;
   usageLoading = true; $('usageRefresh').disabled = true;
   $('usageStatus').textContent = '取得中…';
   try {
     const r = await api('/api/usage?history=1');
-    showTrend(r);
+    if (features.history) showTrend(r);
     $('usageCards').innerHTML = r.providers.map(p => {
       const name = p.provider === 'codex' ? 'ChatGPT / Codex' : p.provider === 'muse' ? 'Muse' : 'Claude / Claude Code';
       const limits = p.limits.map(l => {

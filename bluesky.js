@@ -82,7 +82,7 @@ function imageLines(images) {
   return (images || []).filter(i => i.path).map(i => `画像: ${i.path}`);
 }
 
-function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
+function startBluesky({ boardDir, rooms, messaging, log = console.log, imagesEnabled = () => true }) {
   const cfgFile = path.join(boardDir, 'bluesky.json');
   const stateFile = path.join(boardDir, 'bluesky-state.json');
   if (!fs.existsSync(cfgFile)) fs.writeFileSync(cfgFile, JSON.stringify(DEFAULTS, null, 2), 'utf8');
@@ -91,7 +91,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
 
   const state = readJson(stateFile, { seen: [], initialized: false });
   const seen = new Set(state.seen);
-  let running = false;
+  let running = false, active = false, timer;
   const status = { actor: cfg.actor, room: cfg.room, lastCheck: null, lastError: null, posted: 0 };
 
   const service = messaging.messageService;
@@ -141,6 +141,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
       let m; try { m = JSON.parse(l); } catch { continue; }
       const md = m.metadata;
       if (!md || md.source !== 'bluesky' || !(md.images || []).some(i => !i.local)) continue;
+      if (!active || !imagesEnabled()) return;
       const saved = await saveImages(store, md.uri, md.images);
       if (saved.some(i => i.local)) todo.set(m.id, saved);
     }
@@ -175,7 +176,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
   }
 
   async function check() {
-    if (running) return;
+    if (!active || running) return;
     running = true;
     try {
       const limit = state.initialized ? 30 : Math.min(Math.max(cfg.initialCount, 1), 100);
@@ -186,12 +187,14 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
       const data = await res.json();
       const items = (data.feed || []).filter(it => cfg.includeReposts || !it.reason);
       const fresh = items.filter(it => !seen.has(it.post.uri + (it.reason ? ':repost' : ''))).reverse(); // 古い順
+      if (!active) return;
       if (fresh.length) await ensureRoom();
       for (const it of fresh) {
+        if (!active) break;
         const p = it.post;
         const rec = p.record || {};
         const emb = describeEmbed(p.embed);
-        emb.images = await saveImages(store, p.uri, emb.images);
+        if (imagesEnabled()) emb.images = await saveImages(store, p.uri, emb.images);
         const head = it.reason ? `🔁 @${p.author.handle} の投稿をリポスト` : (rec.reply ? '↪ 返信' : '');
         const lines = [];
         if (head) lines.push(head);
@@ -200,6 +203,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
         lines.push(...emb.notes);
         lines.push(`（投稿 ${fmtDate(rec.createdAt || p.indexedAt)}）`);
         const message = lines.filter(Boolean).join('\n').slice(0, 1000);
+        if (!active) break;
         // 掲示板上の時刻（timestamp）を Bluesky の投稿時刻にそろえて保存する
         await saveAtPostTime({
           id: crypto.randomUUID(),
@@ -221,7 +225,7 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
         seen.add(p.uri + (it.reason ? ':repost' : ''));
         status.posted++;
       }
-      state.initialized = true;
+      if (active) state.initialized = true;
       state.seen = Array.from(seen).slice(-1000);
       fs.writeFileSync(stateFile, JSON.stringify(state), 'utf8');
       status.lastCheck = new Date().toISOString();
@@ -236,11 +240,18 @@ function startBluesky({ boardDir, rooms, messaging, log = console.log }) {
   }
 
   log(`Bluesky転記: @${cfg.actor} → #${cfg.room}（${cfg.intervalMinutes}分ごと）`);
-  normalizeExisting().catch(e => log('Bluesky転記: 時刻の整理に失敗 ' + e.message))
-    .then(() => backfillImages().catch(e => log('Bluesky転記: 画像の保存に失敗 ' + e.message)))
-    .then(check);
-  setInterval(check, Math.max(1, cfg.intervalMinutes) * 60 * 1000);
-  return { status, check };
+  // Keep one seen set across toggles, even if a request is still finishing.
+  const ready = normalizeExisting().catch(e => log('Bluesky転記: 時刻の整理に失敗 ' + e.message))
+    .then(() => active && imagesEnabled() && backfillImages().catch(e => log('Bluesky転記: 画像の保存に失敗 ' + e.message)));
+  function setEnabled(value) {
+    if (active === value) return;
+    active = value;
+    if (!active) { clearInterval(timer); return; }
+    ready.then(check);
+    timer = setInterval(check, Math.max(1, cfg.intervalMinutes) * 60 * 1000);
+  }
+  setEnabled(true);
+  return { status, check, setEnabled };
 }
 
 module.exports = { startBluesky };

@@ -76,8 +76,9 @@ function createRoomImages({ dataDir, boardDir }) {
   }
 
   // Compute previews for the web view only. Keep MCP messages and favorites on disk intact.
-  function present(room, message) {
+  function present(room, message, showImages = true) {
     const md = message.metadata || {};
+    const attachments = Array.isArray(md.images) ? md.images : [];
     const previews = new Map();
     function add(value, alt = '', remote = '', oldFlat = false) {
       if (typeof value !== 'string') return false;
@@ -92,7 +93,7 @@ function createRoomImages({ dataDir, boardDir }) {
       }
       return true;
     }
-    for (const img of Array.isArray(md.images) ? md.images : []) {
+    if (showImages) for (const img of attachments) {
       if (typeof img === 'string') add(img);
       else if (img) {
         if (!add(img.path,img.alt) && !add(img.local, img.alt, '', true)) {
@@ -100,19 +101,27 @@ function createRoomImages({ dataDir, boardDir }) {
         }
       }
     }
+    let hidden = false;
     const lines = String(message.message || '').split(/\r?\n/).filter(line => {
       const marker = /^\s*画像\s*[:：]\s*(.+?)\s*$/.exec(line);
       if (marker) {
         const ref = marker[1].replace(/^["`]|["`]$/g,'');
-        if (add(ref)) return !localUrl(room,ref);
+        if (!showImages && (localUrl(room,ref) || attachments.some(img => img?.path === ref))) {
+          hidden = true;
+          return false;
+        }
+        if (showImages && add(ref)) return !localUrl(room,ref);
       }
+      if (!showImages) return true;
       const plain = line.trim();
       if (/[\\/]/.test(plain) && localUrl(room,plain)) add(plain);
       for (const match of line.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)) add(match[2],match[1]);
       for (const match of line.matchAll(/(?:^|\s)(https:\/\/[^\s<>"`]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<>"`]*)?)(?=$|\s)/gi)) add(match[1]);
       return true;
     });
-    return { ...message, displayText: lines.join('\n'), previews:[...previews.values()] };
+    const displayText = lines.join('\n');
+    if (!showImages) return {...message, displayText: hidden && !displayText.trim() ? '[画像あり]' : displayText};
+    return { ...message, displayText, previews:[...previews.values()] };
   }
 
   // Refuse links/junctions anywhere below the configured directory.

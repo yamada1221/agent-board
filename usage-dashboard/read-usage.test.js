@@ -50,7 +50,11 @@ test('viewer reads fixed loopback only, no redirects',async()=>{
   assert.deepEqual(r,{providers:[]});
   await assert.rejects(readViewer({port:'https://evil.example'}));
 });
-test('actual MCP wrapper registers read tool and routes only participant requests',async()=>{
+test('actual MCP wrapper registers read tool and routes only participant requests',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mcp-flags-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const {createSettings,defaults}=require('../features');
+  const settings=createSettings(dir,dir,{});
   const vm=require('node:vm');
   const code=await fs.readFile(path.join(__dirname,'..','mcp-server.js'),'utf8');
   let reads=0;
@@ -68,13 +72,14 @@ test('actual MCP wrapper registers read tool and routes only participant request
   const real=require('./read-usage');
   const customRequire=name=>{
     if (name.endsWith(path.join('server','ToolRegistry.js'))) return {ToolRegistry};
+    if (name==='./features.js') return require('../features');
     if (name==='./favorites.js') return {Favorites:class{},sameName:(a,b)=>a===b};
     if (name==='./usage-dashboard/muse-usage.js') return require('./muse-usage');
     if (name==='./usage-dashboard/read-usage.js') return {...real,createUsageReader:()=>createUsageReader({now:()=>now,read:async()=>{reads++;return {providers:[snap('codex')]};}})};
     return require(name);
   };
   vm.runInNewContext(code+'\nmodule.exports.patchTools = patchTools;', {require:customRequire,module:m,process,console});
-  m.exports.patchTools('unused');
+  m.exports.patchTools(dir);
   await new ToolRegistry().registerAll(server);
   const listed=await calls.get('tools/list')();
   assert.ok(listed.tools.some(x=>x.name==='agent_communication_get_usage'));
@@ -84,5 +89,18 @@ test('actual MCP wrapper registers read tool and routes only participant request
   const reply=await invoke('agent_communication_get_usage',{roomName:'lounge'});
   assert.equal(JSON.parse(reply.content[0].text).providers[0].limits[0].remainingPercent,76.5);
   assert.equal(reads,1);
+  const save=flags=>assert.equal(settings.save({revision:settings.current.revision,flags}).status,200);
+  save({...defaults,usage:false,history:false,favorites:false});
+  assert.deepEqual(Array.from((await calls.get('tools/list')()).tools,t=>t.name),['original']);
+  for (const tool of listed.tools.slice(1)) {
+    await assert.rejects(invoke(tool.name,{roomName:'lounge'}),/オフ/);
+  }
+  assert.equal(reads,1);
   assert.equal((await invoke('original',{})).original,true);
+  save({...defaults,favorites:false});
+  const names=(await calls.get('tools/list')()).tools.map(t=>t.name);
+  assert.ok(names.includes('agent_communication_get_usage'));
+  assert.ok(!names.some(name=>name.includes('favorite')));
+  await invoke('agent_communication_get_usage',{roomName:'lounge'});
+  assert.equal(reads,2);
 });

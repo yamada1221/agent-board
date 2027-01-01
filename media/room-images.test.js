@@ -57,6 +57,18 @@ test('unrecognized image lines remain visible, remote images require a click',as
   assert.equal(store.present('lounge',{message:'![x](javascript:alert)'}).previews.length,0);
 });
 
+test('images off hides attachment markers but leaves the original message and ordinary text intact', async t=>{
+  const {store} = await setup(t);
+  const file = 'C:\\old-board\\images\\photo.png';
+  const caption = '本文\n画像: これは説明文\n画像: https://example.org/demo.png';
+  const message = caption+'\n画像: '+file+'\n画像：2026-12/example.png';
+  const view = store.present('lounge',{message,metadata:{images:[{path:file}]}},false);
+  assert.equal(view.message,message);
+  assert.equal(view.displayText,caption);
+  assert.equal(view.previews,undefined);
+  assert.equal(store.present('lounge',{message:'画像: 2026-12/example.png'},false).displayText,'[画像あり]');
+});
+
 test('no arbitrary filesystem reads, fake image files or symlink escapes',async t=>{
   const {store,dataDir,root} = await setup(t);
   const dir = path.join(dataDir,'rooms','lounge','images');
@@ -139,6 +151,36 @@ test('real HTTP upload, room timeline, favorites, protected image response and t
   const res = await fetch(base+image);
   assert.equal(res.headers.get('content-type'),'image/png');
   assert.deepEqual(Buffer.from(await res.arrayBuffer()),png);
+
+  // Basic mode keeps text posting and existing messages. Re-enabling only images restores previews.
+  async function select(images, favorites = false) {
+    const endpoint = base+'/api/features';
+    const {revision,flags} = await (await fetch(endpoint)).json();
+    for (const key of Object.keys(flags)) flags[key] = key==='images' && images;
+    flags.favorites = favorites;
+    const saved = await fetch(endpoint,{method:'POST',headers:{origin:base,'Content-Type':'application/json','X-Board-Settings':'1'},
+      body:JSON.stringify({flags,revision})});
+    assert.equal(saved.status,200);
+  }
+  await select(false);
+  assert.equal((await post([png])).status,403);
+  assert.equal((await fetch(base+image)).status,403);
+  assert.equal((await fetch(base+'/api/post',{method:'POST',body:JSON.stringify({room:'lounge',message:'basic'})})).status,200);
+  const basic = await (await fetch(base+'/api/messages?room=lounge')).json();
+  assert.deepEqual(basic.groups,[]);
+  assert.deepEqual(basic.profiles,{});
+  assert.equal(basic.messages[0].previews,undefined);
+  assert.equal(basic.messages[0].displayText,'[画像あり]');
+  assert.equal(basic.messages[2].message,'basic');
+  await select(false,true);
+  const hidden = await (await fetch(base+'/api/favorites')).json();
+  assert.equal(hidden.groups[0].posts[0].displayText,'[画像あり]');
+  assert.equal(hidden.groups[0].posts[0].previews,undefined);
+  await select(true);
+  const restored = await (await fetch(base+'/api/messages?room=lounge')).json();
+  assert.equal(restored.messages[0].previews[0].url,image);
+  assert.equal((await fetch(base+image)).status,200);
+  assert.equal((await fetch(base+'/api/favorites')).status,403);
 });
 
 test('Bluesky imports use the scheduled reader directory and retries reuse only identical files',async t=>{
