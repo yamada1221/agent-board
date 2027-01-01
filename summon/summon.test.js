@@ -136,8 +136,10 @@ test('viewer routes requests through the real handler and posts the responses to
   const code = await fs.readFile(path.resolve(__dirname,'..','viewer.js'),'utf8');
   let handler;
   const posted = [];
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(),'summon-board-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   vm.runInNewContext(code,{
-    URL,console,process:{env:{ACM_DIST:path.resolve(__dirname,'fixture')}},__dirname:path.resolve(__dirname,'..'),
+    URL,console,process:{env:{AGENT_COMM_DATA_DIR:dir,ACM_DIST:path.resolve(__dirname,'fixture')}},__dirname:path.resolve(__dirname,'..'),
     require(name) {
       if (name==='http') return {createServer(fn){handler=fn;return {listen(){},on(){}};}};
       if (name.endsWith(path.join('features','rooms','index.js'))) return {RoomsAPI:class {
@@ -178,7 +180,7 @@ test('UI only dispatches from the explicit submit action, holds room and blocks 
   let resolve;
   const submitted = new Promise(done=>{resolve=done;});
   const available = {codex:true,claude:true,muse:false};
-  const ctx = {current:'lounge',listMode:false,focus:null,crypto:{randomUUID},document:{createElement:element},
+  const ctx = {features:{summon:true},current:'lounge',listMode:false,focus:null,crypto:{randomUUID},document:{createElement:element},
     $:id=>nodes[id],setTimeout(){},clearTimeout(){},api:async()=>({available,busy:false,retryIn:0}),
     fetch:async (p,opts)=>{requests.push([p,JSON.parse(opts.body)]);return submitted;},
     loadRooms:async()=>{},loadMessages:async()=>{},fail:err=>errors.push(err)};

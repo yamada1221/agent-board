@@ -10,14 +10,20 @@ const http = require('node:http');
 // dependencies; no account login, real usage request or board data access.
 test('viewer handles HTTP requests and restricts usage access to local clients', async t => {
   let handler, start, poll, reads = 0, writes = 0, fail = false;
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'viewer-flags-'));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const timers = new Set();
   const source = fs.readFileSync(path.join(__dirname, '..', 'viewer.js'), 'utf8');
   vm.runInNewContext(source, {
-    URL, process: {env: {BOARD_NO_BLUESKY:'1', BOARD_NO_OPEN:'1'}}, console: {log(){}},
+    URL, process: {env: {AGENT_COMM_DATA_DIR:dir,BOARD_NO_BLUESKY:'1', BOARD_NO_OPEN:'1'}}, console: {log(){}},
     setInterval(fn, ms) {
       assert.equal(ms, 300000);
       poll = fn;
-      return {unref(){}};
+      const timer = {unref(){}};
+      timers.add(timer);
+      return timer;
     },
+    clearInterval(timer) { timers.delete(timer); },
     __dirname: path.join(__dirname, '..'),
     require(name) {
       if (name === 'http') return {createServer(fn) {
@@ -25,6 +31,7 @@ test('viewer handles HTTP requests and restricts usage access to local clients',
       }};
       if (name.endsWith(path.join('features', 'rooms', 'index.js'))) return {RoomsAPI: class {}};
       if (name.endsWith(path.join('features', 'messaging', 'index.js'))) return {MessagingAPI: class {}};
+      if (name === './features.js') return require('../features');
       if (name.startsWith('./media/')) return require('.' + name);
       if (name === './favorites.js') return {Favorites: class {}, FavoriteError: class extends Error {}};
       if (name === './usage-dashboard/history.js') return {
@@ -90,4 +97,41 @@ test('viewer handles HTTP requests and restricts usage access to local clients',
   await poll();
   assert.equal(reads,6);
   assert.equal(writes,6);
+
+  await t.test('settings require an explicit same-origin save and control routes and polling', async () => {
+    fail = false;
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const endpoint = origin + '/api/features';
+    const headers = {origin,'Content-Type':'application/json','X-Board-Settings':'1'};
+    const initial = await (await fetch(endpoint)).json();
+    const flags = Object.fromEntries(Object.keys(initial.flags).map(k => [k,false]));
+    const save = (state, h = headers) => fetch(endpoint, {method:'POST',headers:h,body:JSON.stringify(state)});
+    const basic = {revision:initial.revision,flags};
+    for (const h of [{origin},{...headers,origin:''},{...headers,origin:'https://example.org'},
+      {...headers,'Content-Type':'text/plain'},{...headers,'X-Board-Settings':'0'}]) {
+      assert.equal((await save(basic,h)).status,403);
+    }
+    assert.equal((await save({})).status,400);
+    assert.equal(timers.size,1);
+    const off = await (await save(basic)).json();
+    assert.deepEqual(off.flags,flags);
+    assert.equal((await save(basic)).status,409);
+    assert.equal(timers.size,0);
+    for (const route of ['/api/usage','/api/favorites','/api/summon','/api/messages?room=test&favOnly=1',
+      '/images/file.png','/room-images/lounge/file.png']) {
+      assert.equal((await fetch(origin+route)).status,403,route);
+    }
+    assert.equal((await fetch(origin+'/api/post',{method:'POST',headers:{'Content-Type':'multipart/form-data','X-Board-Images':'1'}})).status,403);
+    assert.equal(reads,6);
+    const live = await (await save({revision:off.revision,flags:{...flags,usage:true}})).json();
+    assert.equal((await (await fetch(origin+history)).json()).history,undefined);
+    assert.equal(reads,7);
+    assert.equal(writes,6);
+    assert.equal(timers.size,0);
+    const both = await (await save({revision:live.revision,flags:{...live.flags,history:true}})).json();
+    await save(both);
+    assert.equal(timers.size,1);
+    assert.equal(reads,8);
+    assert.equal(writes,7);
+  });
 });

@@ -139,6 +139,30 @@ test('real HTTP upload, room timeline, favorites, protected image response and t
   const res = await fetch(base+image);
   assert.equal(res.headers.get('content-type'),'image/png');
   assert.deepEqual(Buffer.from(await res.arrayBuffer()),png);
+
+  // Basic mode keeps text posting and existing messages. Re-enabling only images restores previews.
+  async function select(images) {
+    const endpoint = base+'/api/features';
+    const {revision,flags} = await (await fetch(endpoint)).json();
+    for (const key of Object.keys(flags)) flags[key] = key==='images' && images;
+    const saved = await fetch(endpoint,{method:'POST',headers:{origin:base,'Content-Type':'application/json','X-Board-Settings':'1'},
+      body:JSON.stringify({flags,revision})});
+    assert.equal(saved.status,200);
+  }
+  await select(false);
+  assert.equal((await post([png])).status,403);
+  assert.equal((await fetch(base+image)).status,403);
+  assert.equal((await fetch(base+'/api/post',{method:'POST',body:JSON.stringify({room:'lounge',message:'basic'})})).status,200);
+  const basic = await (await fetch(base+'/api/messages?room=lounge')).json();
+  assert.deepEqual(basic.groups,[]);
+  assert.deepEqual(basic.profiles,{});
+  assert.equal(basic.messages[0].previews,undefined);
+  assert.equal(basic.messages[2].message,'basic');
+  await select(true);
+  const restored = await (await fetch(base+'/api/messages?room=lounge')).json();
+  assert.equal(restored.messages[0].previews[0].url,image);
+  assert.equal((await fetch(base+image)).status,200);
+  assert.equal((await fetch(base+'/api/favorites')).status,403);
 });
 
 test('Bluesky imports use the scheduled reader directory and retries reuse only identical files',async t=>{

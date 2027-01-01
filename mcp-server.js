@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
+const { readSettings } = require('./features.js');
 const { Favorites, isSystem, sameName, MAX_REASON } = require('./favorites.js');
 const { saveMuseUsage, USAGE_TOOL } = require('./usage-dashboard/muse-usage.js');
 const { createUsageReader, READ_USAGE_TOOL } = require('./usage-dashboard/read-usage.js');
@@ -35,8 +36,8 @@ function applyPatch(dataDir) {
   MessageService.prototype.sendMessage = async function (params) {
     try {
       const meta = Object.assign({}, params && params.metadata);
-      if (!meta.model && params && params.roomName && params.agentName) {
-        const dir = this.storage && this.storage.dataDir ? this.storage.dataDir : dataDir;
+      const dir = this.storage?.dataDir || dataDir;
+      if (!meta.model && params?.roomName && params.agentName && readSettings(dir).flags.models) {
         const presence = readJson(path.join(dir, 'rooms', params.roomName, 'presence.json'));
         const user = presence && presence.users && presence.users[params.agentName];
         const model = modelOf(user && user.profile);
@@ -213,6 +214,7 @@ function patchTools(dataDir) {
   const favorites = new Favorites({ dataDir, pkgDist: PKG_DIST });
   const usageReader = createUsageReader({ dataDir });
   const extraTools = [...FAVORITE_TOOLS, USAGE_TOOL, READ_USAGE_TOOL];
+  const allowed = (t, flags) => FAVORITE_TOOLS.includes(t) ? flags.favorites : flags.usage;
   const registerAll = ToolRegistry.prototype.registerAll;
   ToolRegistry.prototype.registerAll = async function (server) {
     if (this.cloud) return registerAll.call(this, server); // クラウドモードの投稿は手元にないので対象外
@@ -223,7 +225,8 @@ function patchTools(dataDir) {
       if (method === 'tools/list') {
         return set.call(server, schema, async (...x) => {
           const r = await handler(...x);
-          return { ...r, tools: [...r.tools, ...extraTools] };
+          const { flags } = readSettings(dataDir);
+          return { ...r, tools: [...r.tools, ...extraTools.filter(t => allowed(t,flags))] };
         });
       }
       if (method === 'tools/call') {
@@ -235,6 +238,7 @@ function patchTools(dataDir) {
             return readOptions.run({ before }, () => handler(request, extra));
           }
           try {
+            if (!allowed(tool,readSettings(dataDir).flags)) throw Error('この機能は機能設定でオフになっています');
             const result = tool === USAGE_TOOL
               ? callUsageTool(args, dataDir, identity)
               : tool === READ_USAGE_TOOL
