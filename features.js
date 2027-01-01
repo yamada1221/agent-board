@@ -57,8 +57,10 @@ function createSettings(dir, boardDir, env) {
       return {status:409,error:'設定が変更されました。画面を再読み込みして選び直してください。'};
     }
     const flags = {...input.flags};
-    // Temporary startup overrides must not erase a saved preference.
-    for (const key of Object.keys(locked)) flags[key] = before.flags[key];
+    // Only an explicit basic-only or single-feature preset clears a temporarily locked preference.
+    for (const key of Object.keys(locked)) {
+      flags[key] = input.clearLocked === true ? false : before.flags[key];
+    }
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
       fs.mkdirSync(dir,{recursive:true});

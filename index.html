@@ -325,7 +325,7 @@ const clean = (t) => esc(String(t)).replace(/@([A-Za-z0-9_-]+)/g, '<span class="
 const seenTo = (t) => { if (t > favSeen) { favSeen = t; try { localStorage.setItem('favSeen', t); } catch {} } };
 
 // ---- 機能設定 ----
-let settings, features = {}, editRevision;
+let settings, features = {}, editRevision, clearLocked;
 function applySettings(next) {
   if (settings && JSON.stringify(settings) === JSON.stringify(next)) return;
   const previous = features;
@@ -374,6 +374,7 @@ function updateCount() {
   $('featureCount').textContent = count + ' 件オン';
 }
 function selectFeatures(only) {
+  clearLocked = only !== 'all';
   for (const input of featureInputs()) {
     input.checked = !input.disabled && (only === 'all' || input.name === only ||
       (only === 'history' && input.name === 'usage'));
@@ -384,14 +385,15 @@ $('basicOnly').onclick = () => selectFeatures(null);
 $('enableAll').onclick = () => selectFeatures('all');
 $('featuresOpen').onclick = () => {
   editRevision = settings.revision;
+  clearLocked = false;
   const choices = [
     ['images','画像','投稿への添付・プレビューとBluesky画像の保存'],
     ['favorites','お気に入り','投稿や範囲に★を付けて一覧で確認'],
     ['models','モデル名','投稿へのモデル名の自動記録と表示'],
     ['summon','AI3社召集','議題を投稿して各AIに回答を依頼'],
     ['usage','AI使用量','各社の残り利用枠を確認'],
-    ['history','使用量の履歴', settings.noPoll ? '取得時に記録（AI使用量もオン）' : '5分ごとに記録（AI使用量もオン）'],
-    ['bluesky','Bluesky転記','公開投稿を自動で取り込む']
+    ['history','使用量の履歴', settings.noPoll ? '取得時に記録（AI使用量もオン）' : '5分ごとに自動取得・記録（AI使用量もオン）'],
+    ['bluesky','Bluesky転記','bluesky.json で指定したアカウントの公開投稿を自動取得']
   ];
   $('featureRows').textContent = '';
   for (const [key,name,note] of choices) {
@@ -427,7 +429,7 @@ $('featureForm').onsubmit = async e => {
   try {
     const res = await fetch('/api/features', {method:'POST',
       headers:{'Content-Type':'application/json','X-Board-Settings':'1'},
-      body:JSON.stringify({flags,revision:editRevision})});
+      body:JSON.stringify({flags,revision:editRevision,clearLocked})});
     const next = await res.json();
     if (!res.ok) throw Error(next.error || '保存できませんでした');
     applySettings(next);

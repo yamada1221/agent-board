@@ -56,6 +56,8 @@ test('startup overrides take precedence without overwriting preferences', t => {
   assert.ok(store.current.locked.bluesky);
   assert.equal(store.save(store.current).status,200);
   assert.equal(readSettings(dir).flags.bluesky,true);
+  assert.equal(store.save({revision:store.current.revision,flags:basic,clearLocked:true}).status,200);
+  assert.deepEqual(createSettings(dir,dir,{}).current.flags,basic);
   fs.writeFileSync(path.join(dir,'bluesky.json'),'{"enabled":false}');
   assert.equal(createSettings(dir,dir,{}).current.flags.bluesky,false);
 });
@@ -155,7 +157,7 @@ test('viewer presets, cancel, dependencies, draft text and settings from another
   assert.equal(box.usage.checked,true);
   rows.find(r=>r.input.name==='images').button.onclick();
   await $('featureForm').onsubmit({preventDefault(){}});
-  assert.deepEqual(submitted,{flags:{...basic,images:true},revision:'first'});
+  assert.deepEqual(submitted,{flags:{...basic,images:true},revision:'first',clearLocked:true});
   assert.equal($('usageopen').hidden,true);
   assert.equal($('attach').hidden,false);
   ctx.applySettings({...state,flags:basic,revision:'third'});
