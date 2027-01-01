@@ -521,11 +521,20 @@ function chip(g, cont) {
   return `<button type="button" class="chip" data-act="detail" data-key="${esc(g.key)}">★ ${g.items.length}　${esc(names(g))}${what}</button>`;
 }
 
+function modelLabel(m, prof) {
+  const md = m.metadata || {};
+  if (md.summonId && md.replyTo) {
+    const origin = '召集・自動回答';
+    return features.models && md.model && md.model !== origin ? origin + ' · ' + md.model : origin;
+  }
+  return features.models ? md.model || (m.agentName !== me ? prof[m.agentName] : '') : '';
+}
+
 function render(force, asked) {
   const all = view.messages || [];
   const msgs = showSys && !$('favonly').checked ? all : all.filter(m => !isSystem(m));
   const prof = view.profiles || {};
-  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
+  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews,m.metadata?.model]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
   if (!force && sig === lastSig) return;
   lastSig = sig;
 
@@ -551,8 +560,7 @@ function render(force, asked) {
     const over = cover.filter(g => g.lane >= LANES);
     const more = count > LANES && fresh.some(g => g.lane >= LANES) ? `<button type="button" class="more" data-act="expand" title="${expanded ? '縦線を3本までにする' : 'すべての縦線を表示'}">${expanded ? '−' : '+' + over.length}</button>` : '';
     const sys = isSystem(m);
-    const model = m.metadata?.summonId && m.metadata.replyTo ? '召集・自動回答' :
-      features.models ? m.metadata?.model || (m.agentName !== me ? prof[m.agentName] : '') : '';
+    const model = modelLabel(m, prof);
     const acts = sys || !features.favorites ? '' : pick
       ? (pick.id === m.id ? '<button type="button" data-act="cancel">選択をやめる</button>' : '<button type="button" data-act="end">ここまで</button>')
       : `<button type="button" data-act="range" title="ここから範囲を選んで★を付ける">範囲</button><button type="button" class="star ${mineOf(single) ? 'on' : ''}" data-act="star" title="${mineOf(single) ? '★を解除' : '★を付ける'}" aria-label="${mineOf(single) ? '★を解除' : '★を付ける'}">${mineOf(single) ? '★' : '☆'}</button>`;

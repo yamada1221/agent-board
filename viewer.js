@@ -144,12 +144,11 @@ function readMessages(room, { limit = 300, around, aroundEnd, before = 30, after
 function listFavorites() {
   return favorites.groups().map(g => {
     const excerpt = favorites.excerpt(g, 3, 400);
-    if (!enabled('images')) return {...g,...excerpt};
     const {messages, index} = favorites.room(g.room);
     const posts = excerpt.posts.map(p => {
       const original = messages[index.get(p.id)];
       if (!original) return p;
-      const {displayText, previews} = images.present(g.room, original);
+      const {displayText, previews} = images.present(g.room, original, enabled('images'));
       return {...p, displayText: displayText.length > 400 ? displayText.slice(0,400)+'…' : displayText, previews};
     });
     return {...g, ...excerpt, posts};
@@ -257,7 +256,7 @@ const server = http.createServer(async (req, res) => {
         around: q('around'), aroundEnd: q('aroundEnd'), before: num('before'), after: num('after'),
         favOnly: q('favOnly') === '1', by: q('by')
       });
-      const messages = enabled('images') ? view.messages.map(m => images.present(room,m)) : view.messages;
+      const messages = view.messages.map(m => images.present(room,m,enabled('images')));
       return send(res, 200, { room, ...view, messages, profiles: enabled('models') ? profiles(room) : {} });
     }
     if (url.pathname === '/api/summon') {

@@ -37,6 +37,62 @@ test('first run, basic only, individual options, restart and stale saves', t => 
   assert.deepEqual(fs.readdirSync(dir),['features.json']);
 });
 
+test('missing flags use defaults without enabling history when usage is off', t => {
+  const dir = fixture(t), file = path.join(dir,'features.json');
+  fs.writeFileSync(file,JSON.stringify({images:false,usage:false}));
+  const store = createSettings(dir,dir,{});
+  assert.equal(store.current.warning,undefined);
+  assert.deepEqual(store.current.flags,{...defaults,images:false,usage:false,history:false});
+  assert.equal(store.save(store.current).status,200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),store.current.flags);
+});
+
+test('new viewer and older MCP can share settings and older saves preserve new keys', t => {
+  const dir = fixture(t), file = path.join(dir,'features.json');
+  const old = createSettings(dir,dir,{});
+  assert.equal(old.save({...old.current,flags:basic}).status,200);
+  // Simulate a release adding one opt-in feature while the old process is still running.
+  const source = fs.readFileSync(path.join(__dirname,'features.js'),'utf8');
+  const m = {exports:{}};
+  vm.runInNewContext(source.replace('Object.freeze({','Object.freeze({calendar:false,'),{module:m,require});
+  const newer = m.exports.createSettings(dir,dir,{});
+  assert.equal(newer.current.warning,undefined);
+  assert.deepEqual({...newer.current.flags},{...basic,calendar:false});
+  const flags = {...basic,models:true,favorites:true,usage:true,calendar:true};
+  assert.equal(newer.save({...newer.current,flags}).status,200);
+  const expected = {...basic,models:true,favorites:true,usage:true};
+  assert.deepEqual(readSettings(dir).flags,expected);
+  assert.equal(old.save(old.current).status,409);
+  const reopened = createSettings(dir,dir,{});
+  assert.deepEqual(reopened.current.flags,expected);
+  assert.equal(reopened.save({...reopened.current,flags:{...expected,images:true}}).status,200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{...flags,images:true});
+  assert.equal(m.exports.readSettings(dir).flags.calendar,true);
+});
+
+test('unknown values are opaque and the latest on-disk value survives a save', t => {
+  const dir = fixture(t), file = path.join(dir,'features.json');
+  fs.writeFileSync(file,JSON.stringify({...defaults,future:{version:1}}));
+  const store = createSettings(dir,dir,{});
+  assert.deepEqual(store.current.flags,defaults);
+  assert.ok(!JSON.stringify(store.current).includes('future'));
+  fs.writeFileSync(file,JSON.stringify({...defaults,future:{version:2}}));
+  assert.equal(store.save({...store.current,flags:basic}).status,200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{...basic,future:{version:2}});
+});
+
+test('invalid file shapes, non-boolean flags and inconsistent history remain protected', t => {
+  const dir = fixture(t), file = path.join(dir,'features.json');
+  for (const bad of [null,[],1,'yes',{images:null},{usage:'false'},{usage:false,history:true}]) {
+    fs.writeFileSync(file,JSON.stringify(bad));
+    const store = createSettings(dir,dir,{});
+    assert.ok(store.current.warning);
+    assert.deepEqual(store.current.flags,basic);
+    assert.equal(store.save(store.current).status,409);
+    assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(bad));
+  }
+});
+
 test('malformed settings disable extras without replacing the original', t => {
   const dir = fixture(t), file = path.join(dir,'features.json');
   const previous = createSettings(dir,dir,{});
@@ -116,6 +172,22 @@ test('Bluesky pauses, ignores an in-flight result and resumes with one timer and
   await tick();
   assert.equal(reads,3);
   assert.equal(posts.length,1);
+});
+
+test('automatic replies keep their origin and show the recorded model only when enabled', () => {
+  const html = fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+  const code = html.slice(html.indexOf('function modelLabel('),html.indexOf('function render('));
+  const ctx = {features:{models:true},me:'owner'};
+  vm.runInNewContext(code,ctx);
+  const label = metadata => ctx.modelLabel({agentName:'bot',metadata},{bot:'profile'});
+  const reply = {summonId:'one',replyTo:'two'};
+  assert.equal(label(reply),'召集・自動回答');
+  assert.equal(label({...reply,model:'召集・自動回答'}),'召集・自動回答');
+  assert.equal(label({...reply,model:'Model A'}),'召集・自動回答 · Model A');
+  assert.equal(label({}),'profile');
+  ctx.features.models = false;
+  assert.equal(label({...reply,model:'Model A'}),'召集・自動回答');
+  assert.equal(label({model:'Model B'}),'');
 });
 
 test('viewer presets, cancel, dependencies, draft text and settings from another tab', async () => {

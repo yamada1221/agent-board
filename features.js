@@ -3,13 +3,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
-// A missing file means the original installation, with all options enabled.
+// Preserve the original installation's defaults. Add new options with false
+// so upgrades do not silently enable them for users who chose basic mode.
 const defaults = Object.freeze({
   images:true, favorites:true, models:true, summon:true, usage:true, history:true, bluesky:true
 });
 const keys = Object.keys(defaults);
 const off = Object.fromEntries(keys.map(key => [key, false]));
 
+// UI writes must still contain exactly the keys supported by this viewer.
 function valid(flags) {
   return flags && typeof flags === 'object' && !Array.isArray(flags) &&
     Object.keys(flags).length === keys.length &&
@@ -20,9 +22,17 @@ function valid(flags) {
 function readSettings(dir) {
   const file = path.join(dir,'features.json');
   try {
-    const flags = JSON.parse(fs.readFileSync(file,'utf8'));
+    const stored = JSON.parse(fs.readFileSync(file,'utf8'));
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw Error('invalid features');
+    const flags = {...defaults};
+    for (const key of keys) {
+      if (Object.hasOwn(stored,key)) flags[key] = stored[key];
+    }
+    if (!flags.usage && !Object.hasOwn(stored,'history')) flags.history = false;
     if (!valid(flags)) throw Error('invalid features');
-    return {flags};
+    // Keep newer keys out of active flags and the HTTP response.
+    const extra = Object.fromEntries(Object.entries(stored).filter(([key]) => !Object.hasOwn(defaults,key)));
+    return {flags,extra};
   } catch (e) {
     if (e.code === 'ENOENT') return {flags:{...defaults}};
     // Do not silently start collectors or enable extra tools on a read error.
@@ -64,7 +74,7 @@ function createSettings(dir, boardDir, env) {
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
       fs.mkdirSync(dir,{recursive:true});
-      fs.writeFileSync(tmp,JSON.stringify(flags,null,2)+'\n',{flag:'wx',mode:0o600});
+      fs.writeFileSync(tmp,JSON.stringify({...before.extra,...flags},null,2)+'\n',{flag:'wx',mode:0o600});
       fs.renameSync(tmp,file);
     } catch {
       try { fs.unlinkSync(tmp); } catch {}
