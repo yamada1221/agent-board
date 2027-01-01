@@ -256,7 +256,8 @@ const server = http.createServer(async (req, res) => {
       let favNew = 0;
       if (enabled('favorites')) try { favNew = favorites.read().filter(f => f.at > seen).length; } catch {}
       res.setHeader('Cache-Control','no-store');
-      return send(res, 200, { me: ME, rooms: listRooms(), favNew, settings:settings.current });
+      return send(res, 200, { me: ME, rooms: listRooms(), favNew, settings:settings.current,
+        calendarFailed:enabled('calendar') && (!calendar || calendar.failed === true) });
     }
     if (req.method === 'GET' && url.pathname === '/api/messages') {
       const room = url.searchParams.get('room') || '';

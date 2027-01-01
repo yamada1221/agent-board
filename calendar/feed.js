@@ -62,6 +62,20 @@ function jst(ms) {
 }
 const date = ms => jst(ms).slice(0,10);
 
+// Catch impossible dates before node-ical normalizes them into another day,
+// or rejects the entire feed while building a recurring event.
+function invalidDates(block) {
+  const unfolded = block.replace(/\r?\n[ \t]/g,'');
+  for (const [,value] of unfolded.matchAll(/^DT(?:START|END)(?:;[^\r\n]*)?:([^:\r\n]*)\r?$/gmi)) {
+    const parts = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})Z?)?$/i.exec(value);
+    if (!parts) return true;
+    const [,year,month,day,hour,minute,second] = parts;
+    const date = new Date(year+'-'+month+'-'+day+'T00:00:00Z');
+    if (date.getUTCDate()!==Number(day) || hour>23 || minute>59 || second>60) return true;
+  }
+  return false;
+}
+
 function schedule({text,urls=[]}, now, days) {
   // A transport error, an HTML page or a truncated feed must never clear the board.
   if (!/^BEGIN:VCALENDAR\r?\n/i.test(text) || !/\nEND:VCALENDAR$/i.test(text) ||
@@ -78,7 +92,14 @@ function schedule({text,urls=[]}, now, days) {
   if (stack.length) throw Error('format');
 
   const ical = require('node-ical');
-  const data = ical.sync.parseICS(text);
+  let skipped = 0;
+  const filtered = text.replace(/^BEGIN:VEVENT\r?\n[\s\S]*?^END:VEVENT\r?$/gmi, block=>{
+    if (!invalidDates(block)) return block;
+    eventCount--;
+    if (!/^STATUS:CANCELLED\r?$/mi.test(block)) skipped++;
+    return '';
+  });
+  const data = ical.sync.parseICS(filtered);
   const events = Object.values(data).filter(e=>e?.type==='VEVENT');
   if (!data.vcalendar || (eventCount && !events.length)) throw Error('format');
   const from = Date.parse(date(now)+'T00:00:00+09:00');
@@ -88,11 +109,27 @@ function schedule({text,urls=[]}, now, days) {
   let length = 0;
   for (const event of events) {
     if (String(event.status).toUpperCase()==='CANCELLED') continue;
-    if (!Number.isFinite(+event.start)) throw Error('date');
-    for (const item of ical.expandRecurringEvent(event,range)) {
+    // Check the original bounds too: the library can turn a reversed
+    // all-day event into a one-day occurrence, or drop it before expansion.
+    if (!Number.isFinite(+event.start) || (event.end != null &&
+        (!Number.isFinite(+event.end) || +event.end < +event.start))) {
+      // A single reversed event entirely outside this window is not a
+      // failure of today's feed. An unknown start cannot be ruled out.
+      if (!event.rrule && Number.isFinite(+event.start) &&
+          (+event.start < from || +event.start >= until)) continue;
+      skipped++;
+      continue;
+    }
+    let occurrences;
+    try { occurrences = ical.expandRecurringEvent(event,range); }
+    catch { skipped++; continue; }
+    for (const item of occurrences) {
       if (String(item.event.status).toUpperCase()==='CANCELLED') continue;
       const start = +item.start, end = +item.end;
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end<start) throw Error('date');
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end<start) {
+        skipped++;
+        continue;
+      }
       if (start>=until || (start<from && end<=from)) continue;
       let when;
       if (item.isFullDay) {
@@ -109,8 +146,11 @@ function schedule({text,urls=[]}, now, days) {
       rows.push({start,line});
     }
   }
+  if (skipped && !rows.length) throw Error('date');
   rows.sort((a,b)=>a.start-b.start || a.line.localeCompare(b.line,'ja'));
-  const body = rows.map(r=>r.line).join('\n') || '予定なし';
+  const lines = rows.map(r=>r.line);
+  if (skipped) lines.push('※ 日時を読み取れなかった予定を'+skipped+'件スキップしました。');
+  const body = lines.join('\n') || '予定なし';
   const period = date(from)+' 〜 '+date(until-1);
   return {period, fetched:jst(now), body};
 }

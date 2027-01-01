@@ -195,7 +195,8 @@ test('viewer startup and HTTP responses never expose the subscription, including
   const dir=path.resolve(__dirname,'..');
   const pkg=path.join(dir,'mock');
   let handler,start,task,requests=0;
-  const load=async()=>{ requests++; return read(one('予定 @claude '+url)); };
+  let unavailable=false;
+  const load=async()=>{ requests++; if (unavailable) throw Error(url); return read(one('予定 @claude '+url)); };
   vm.runInNewContext(fs.readFileSync(path.join(dir,'viewer.js'),'utf8'),{
     URL,__dirname:dir,console:{log:msg=>b.logs.push(msg)},
     process:{env:{ACM_DIST:pkg,AGENT_COMM_DATA_DIR:b.opts.dataDir,BOARD_NO_USAGE_POLL:'1',BOARD_NO_BLUESKY:'1'}},
@@ -250,6 +251,24 @@ test('viewer startup and HTTP responses never expose the subscription, including
   await task.ready;
   assert.equal(requests,2);
   assert.equal(b.messages.length,1);
+  const roomStatus=async()=>{
+    const response=await (await fetch(origin+'/api/rooms')).json();
+    assert.doesNotMatch(JSON.stringify(response),/fictional|icloud|webcal/i);
+    return response.calendarFailed;
+  };
+  assert.equal(await roomStatus(),false);
+  unavailable=true;
+  await task.check();
+  assert.equal(await roomStatus(),true);
+  assert.equal(b.messages.length,1);
+  unavailable=false;
+  await task.check();
+  assert.equal(await roomStatus(),false);
+  assert.equal(b.messages.length,1);
+  unavailable=true;
+  await task.check();
+  await save(await (await fetch(endpoint)).json(),false);
+  assert.equal(await roomStatus(),false);
   assert.doesNotMatch(JSON.stringify([b.messages,b.logs]),/fictional|@claude|icloud\.com|webcal/);
 });
 
@@ -266,4 +285,82 @@ test('turning the feature off while entering the room prevents an outstanding po
   unblock();
   await task.ready;
   assert.equal(b.messages.length,0);
+});
+
+test('bad dates are isolated, counted without exposing titles, and never replace a valid post with an empty one',async t=>{
+  const b=board(t);
+  b.save(settings);
+  const missing=event('missing',['SUMMARY:private']);
+  const reversed=event('reverse',['DTSTART:20270101T050000Z','DTEND:20270101T030000Z','SUMMARY:private']);
+  const cancelled=event('cancelled',['STATUS:CANCELLED','SUMMARY:private']);
+  const badDay=event('day',['DTSTART;VALUE=DATE:20270103','DTEND;VALUE=DATE:20270102','SUMMARY:private']);
+  let items=[one('正常'),missing,reversed,cancelled,badDay];
+  const app=await b.boot(()=>read(...items));
+  assert.equal(b.messages.length,1);
+  assert.match(b.messages[0].message,/正常/);
+  assert.match(b.messages[0].message,/3件.*スキップ/);
+  assert.doesNotMatch(b.messages[0].message,/private/);
+  await app.check();
+  assert.equal(b.messages.length,1);
+  items=[one('正常'),missing];
+  await app.check();
+  assert.equal(b.messages.length,2);
+  assert.match(b.messages[1].message,/1件.*スキップ/);
+  items=[missing,reversed];
+  await app.check();
+  assert.equal(app.failed,true);
+  assert.equal(b.messages.length,2);
+  items=[one('正常')];
+  await app.check();
+  assert.equal(app.failed,false);
+  assert.doesNotMatch(b.messages.at(-1).message,/スキップ/);
+  items=[cancelled];
+  await app.check();
+  assert.match(b.messages.at(-1).message,/予定なし$/);
+});
+
+test('malformed recurring dates and rollover dates do not prevent other events from posting',()=>{
+  const bad=event('bad',['DTSTART:bad','RRULE:FREQ=DAILY;COUNT=2','SUMMARY:invalid']);
+  const overflow=event('overflow',['DTSTART:20261232T030000Z','SUMMARY:invalid']);
+  const result=read(bad,overflow,one('有効'));
+  assert.match(result.body,/有効/);
+  assert.match(result.body,/2件.*スキップ/);
+  assert.doesNotMatch(result.body,/invalid/);
+  assert.throws(()=>read(bad,overflow));
+  const old=event('past',['DTSTART:20261230T090000Z','DTEND:20261230T080000Z']);
+  assert.equal(read(old).body,'予定なし');
+});
+
+test('a partially written config retries without a restart and stop cancels the retry',async t=>{
+  const b=board(t);
+  b.save({...settings,intervalMinutes:2});
+  let count=0;
+  const timers=new Map();
+  const mod={exports:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'index.js'),'utf8'),{
+    require,module:mod,__dirname,
+    setTimeout(fn,ms){const id={unref(){}};timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  const app=mod.exports.startCalendar({...b.opts,load:()=>read(one('予定'+(++count)))});
+  const next=async ms=>{
+    assert.equal(timers.size,1);
+    const timer=[...timers.values()][0];
+    assert.equal(timer.ms,ms);
+    await timer.fn();
+  };
+  await app.ready;
+  fs.writeFileSync(path.join(b.opts.dataDir,'calendar.json'),'{');
+  await next(120000);
+  assert.equal(app.failed,true);
+  assert.equal(count,1);
+  b.save({...settings,intervalMinutes:3});
+  await next(60000);
+  assert.equal(app.failed,false);
+  assert.equal(count,2);
+  fs.unlinkSync(path.join(b.opts.dataDir,'calendar.json'));
+  await next(180000);
+  assert.equal(timers.size,1);
+  app.stop();
+  assert.equal(timers.size,0);
 });
