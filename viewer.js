@@ -25,9 +25,12 @@ const { createHistory, SAMPLE_MS } = require('./usage-dashboard/history.js');
 const { createDashboard, CLAUDE_OFFER } = require('./usage-dashboard/dashboard.js');
 const { createClaudeRefresh } = require('./usage-dashboard/claude-usage.js');
 const usage = createDashboard({ dataDir: DATA_DIR, refreshClaude: createClaudeRefresh({ dataDir: DATA_DIR }) });
+const resetMonitor = require('./usage-dashboard/openai-resets').createResetMonitor();
 const saveHistory = createHistory(DATA_DIR);
 async function sampleUsage(includeHistory = false) {
+  resetMonitor.refresh(); // 外部の応答を待たずに通常の使用量を返す
   const snapshot = await usage.get();
+  if (includeHistory) snapshot.openaiReset = resetMonitor.current();
   if (!enabled('history')) return includeHistory ? {...snapshot, claudeOffer:CLAUDE_OFFER} : snapshot;
   try {
     const history = await saveHistory(snapshot, includeHistory);

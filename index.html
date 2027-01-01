@@ -261,6 +261,12 @@
     <details class="usage-meta" id="usageEvents" hidden></details>
     <div id="usageNoEvents" class="usage-meta" hidden>この期間にリセット・回復の記録はありません。</div>
   </div>
+  <div id="openaiReset" hidden aria-live="polite" style="margin:8px 0;overflow-wrap:anywhere">
+    <strong class="offer">ChatGPT / Codex 臨時リセット予告</strong>
+    <span id="resetWhen"></span>
+    <div class="usage-meta" id="resetScope" lang="en"></div>
+    <a class="usage-meta" id="resetSource" target="_blank" rel="noopener noreferrer">OpenAI公式発表 ↗</a>
+  </div>
   <div id="usageCards" class="usage-grid" aria-live="polite"></div>
   <div class="usage-head"><span class="usage-meta" id="usageStatus"></span><button type="button" class="plain" id="usageRefresh">更新</button></div>
 </dialog>
@@ -1055,12 +1061,26 @@ function showTrend(data) {
 }
 $('usageSeries').onchange = $('usageDays').onchange = drawTrend;
 window.addEventListener('resize', () => { if ($('usageDialog').open) drawTrend(); });
+let openaiReset;
+function showOpenaiReset() {
+  const box = $('openaiReset');
+  const minutes = Math.ceil((openaiReset?.at - Date.now()) / 60000);
+  box.hidden = !(minutes > 0);
+  if (box.hidden) return;
+  const remaining = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60]
+    .map((n,i) => n ? n + ['日','時間','分'][i] : '').join('');
+  $('resetWhen').textContent = usageDate(openaiReset.at) + '（あと' + remaining + '）';
+  $('resetScope').textContent = openaiReset.detail;
+  $('resetSource').href = openaiReset.url;
+}
 async function refreshUsage() {
   if (!features.usage || usageLoading) return;
   usageLoading = true; $('usageRefresh').disabled = true;
   $('usageStatus').textContent = '取得中…';
   try {
     const r = await api('/api/usage?history=1');
+    openaiReset = r.openaiReset;
+    showOpenaiReset();
     if (features.history) showTrend(r);
     $('usageCards').innerHTML = r.providers.map(p => {
       const name = p.provider === 'codex' ? 'ChatGPT / Codex' : p.provider === 'muse' ? 'Muse' : 'Claude / Claude Code';
@@ -1083,7 +1103,7 @@ async function refreshUsage() {
 $('usageopen').onclick = () => { $('usageDialog').showModal(); refreshUsage(); };
 $('usageClose').onclick = () => $('usageDialog').close();
 $('usageRefresh').onclick = refreshUsage;
-setInterval(() => { if ($('usageDialog').open) refreshUsage(); }, 60_000);
+setInterval(() => { if ($('usageDialog').open) { showOpenaiReset(); refreshUsage(); } }, 60_000);
 
 loadRooms().catch(fail);
 // 定期更新。閲覧ページが止まっている間のエラーは出さず、次の回でつなぎ直す
