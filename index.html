@@ -1065,11 +1065,15 @@ let openaiReset;
 function showOpenaiReset() {
   const box = $('openaiReset');
   const minutes = Math.ceil((openaiReset?.at - Date.now()) / 60000);
-  box.hidden = !(minutes > 0);
+  box.hidden = !(minutes > 0 || openaiReset?.expires > Date.now());
   if (box.hidden) return;
   const remaining = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60]
     .map((n,i) => n ? n + ['日','時間','分'][i] : '').join('');
-  $('resetWhen').textContent = usageDate(openaiReset.at) + '（あと' + remaining + '）';
+  $('resetWhen').textContent = openaiReset.dayLabel
+    ? openaiReset.dayLabel + '（米国太平洋時間での目安・時刻未定）'
+    : usageDate(openaiReset.at) + (openaiReset.deadline ? 'まで（期限まであと' : '（あと') + remaining + '）';
+  $('resetSource').textContent = openaiReset.source === 'tibo'
+    ? 'Tibo氏のX投稿 ↗（codex-reset.com 経由）' : 'OpenAI公式発表 ↗';
   $('resetScope').textContent = openaiReset.detail;
   $('resetSource').href = openaiReset.url;
 }
