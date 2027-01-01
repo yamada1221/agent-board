@@ -403,7 +403,8 @@ $('featuresOpen').onclick = () => {
     ['summon','AI3社召集','議題を投稿して各AIに回答を依頼'],
     ['usage','AI使用量','各社の残り利用枠を確認'],
     ['history','使用量の履歴', settings.noPoll ? '取得時に記録（AI使用量もオン）' : '5分ごとに自動取得・記録（AI使用量もオン）'],
-    ['bluesky','Bluesky転記','bluesky.json で指定したアカウントの公開投稿を自動取得']
+    ['bluesky','Bluesky転記','bluesky.json で指定したアカウントの公開投稿を自動取得'],
+    ['calendar','カレンダー転記','iCloudの予定名と日時を指定ルームのAIと共有（オフにしても投稿は残ります）']
   ];
   $('featureRows').textContent = '';
   for (const [key,name,note] of choices) {

@@ -43,8 +43,20 @@ const rooms = new RoomsAPI(DATA_DIR);
 const messaging = new MessagingAPI(DATA_DIR);
 const { createSummon } = require(path.join(__dirname,'summon','service.js'));
 let summon;
-let usageTimer, feed;
+let usageTimer, feed, calendar;
 function updateServices() {
+  if (!enabled('calendar')) {
+    calendar?.stop();
+    calendar = null;
+  } else if (!calendar) {
+    try {
+      calendar = require('./calendar/index.js').startCalendar({
+        dataDir:DATA_DIR, rooms, messaging, readRoom:room => favorites.room(room)
+      });
+    } catch {
+      console.error('カレンダー転記を開始できませんでした。設定と依存パッケージを確認してください。');
+    }
+  }
   if (enabled('history') && !settings.current.noPoll) {
     if (!usageTimer) {
       const poll = () => sampleUsage().catch(() => {});
