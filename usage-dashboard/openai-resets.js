@@ -90,4 +90,4 @@ function createResetMonitor(read = download, now = Date.now) {
   return {refresh, current: () => notice?.at > now() ? notice : null};
 }
 
-module.exports = {createResetMonitor, parseNotice};
+module.exports = {createResetMonitor, parseNotice, timestamp};
