@@ -83,6 +83,9 @@ test('actual MCP wrapper registers read tool and routes only participant request
   await new ToolRegistry().registerAll(server);
   const listed=await calls.get('tools/list')();
   assert.ok(listed.tools.some(x=>x.name==='agent_communication_get_usage'));
+  for (const name of ['agent_communication_add_favorite','agent_communication_list_favorites']) {
+    assert.match(listed.tools.find(x=>x.name===name).description,/1人1日10個までが目安（日本時間）.*別枠で各自20個まで/);
+  }
   const invoke=(name,args)=>calls.get('tools/call')({params:{name,arguments:args}});
   await assert.rejects(invoke('agent_communication_get_usage',{roomName:'unknown'}));
   assert.equal(reads,0);

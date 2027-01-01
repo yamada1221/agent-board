@@ -8,8 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const http = require('node:http');
-const {createSummon} = require('./service');
-const {commands,answer} = require('./runner');
+const {createSummon,latestRules} = require('./service');
+const {commands,answer,buildPrompt} = require('./runner');
 
 const url = new URL('http://localhost:8787/api/summon?room=lounge');
 const headers = {host:url.host,origin:url.origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-board-summon':'1'};
@@ -20,10 +20,10 @@ function fake(overrides={}) {
     rooms:{roomExists:async room=>room==='lounge',isUserInRoom:async()=>true},
     messaging:{sendMessage:async m=>{const id=randomUUID(); messages.push({id,...m});return {messageId:id};}},
     owner:'owner',readRoom:()=>({messages}),tools:{codex:['c'],claude:['a'],muse:['m']},
-    ask:async(name,cmd,topic)=>{calls.push({name,topic});return '意見 '+name+' @codex';},...overrides
+    ask:async(name,cmd,question)=>{calls.push({name,...question});return '意見 '+name+' @codex';},...overrides
   });
   const post = (data,h={})=>service({method:'POST',headers:{...headers,...h}},url,async()=>data);
-  const get = ()=>service({method:'GET',headers},url);
+  const get = (preview=false)=>service({method:'GET',headers},preview ? new URL(url+'&preview=1') : url);
   return {post,get,calls,messages};
 }
 
@@ -33,12 +33,62 @@ test('only a local explicit action can start a summon',async()=>{
     {'sec-fetch-site':'cross-site'},{'x-board-summon':''},{'content-type':'text/plain'}]) {
     assert.equal((await post(request(),h)).status,403);
   }
-  for (const input of [{room:'../foo'},{id:'x'},{topic:' '},{topic:'a'.repeat(701)}]) {
+  for (const input of [{room:'../foo'},{id:'x'},{topic:' '},{topic:'a'.repeat(701)},
+    {context:null},{context:[]},{context:'a'.repeat(701)},{context:'\0'},{context:'\ud800'}]) {
     assert.equal((await post({...request(),...input})).status,400);
   }
   assert.equal((await post({...request(),room:'absent'})).status,404);
   assert.deepEqual((await get()).body.available,{codex:true,claude:true,muse:true});
   assert.equal(messages.length+calls.length,0);
+});
+
+test('only the latest exact yaoroz rules section applies, including a reset',()=>{
+  const rules = message=>({agentName:'yaoroz',message});
+  const posts = [rules('【決まり】旧版'),rules('【決まり】\r\n自然に。\r\n　【私について】\r\n私的な情報'),
+    rules('引用【決まり】'),rules(' 【決まり】候補外'),{...rules('【決まり】システム'),metadata:{type:'system'}},
+    {agentName:'Yaoroz',message:'【決まり】別名'},{agentName:'other',message:'【決まり】別人'}];
+  assert.equal(latestRules(posts),'【決まり】\r\n自然に。');
+  assert.equal(latestRules([...posts,rules('【決まり】\n【他】\nテスト')]),'');
+  assert.equal(latestRules([]),'');
+});
+
+test('preview and dispatch reread readme, use the same selected context for all and omit unrelated material',async()=>{
+  const readme = [{agentName:'yaoroz',message:'【決まり】旧版'}];
+  const {get,post,calls,messages} = fake({tools:{codex:['c'],claude:['a']},
+    readRoom:room=>({messages:room==='readme'?readme:messages})});
+  messages.push({agentName:'other',message:'先答え'});
+  assert.equal((await get(true)).body.rules,'【決まり】旧版');
+  assert.equal(calls.length,0);
+  readme.push({agentName:'yaoroz',message:'【決まり】\n気楽に。\n【私について】\n個人情報'});
+  const topic = '  原文\nそのまま？  ', context = '試したこと\n今日まで';
+  const result = await post({...request(),topic,context,rules:'偽の指定',history:'別の会話'});
+  assert.equal(result.status,202);
+  await tick();
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls.map(({name,...q})=>q),Array(2).fill({topic,context,rules:'【決まり】\n気楽に。'}));
+  assert.match(messages[1].message,/^【召集 [a-f0-9]{8}】/);
+  assert.match(messages[1].message,/@muse/);
+  const prompt=buildPrompt(calls[0]);
+  assert.ok(prompt.endsWith(topic));
+  assert.match(prompt,/ツールを使わず.*外部操作.*ファイル/);
+  for(const text of [prompt,messages[1].message]) {
+    assert.ok(text.includes(context) && text.includes(topic));
+    assert.match(text,/Yaorozさん本人.*一対一.*ルーム.*覚えているふり.*一点.*具体例/);
+    assert.match(text,/話し方・書き方だけ.*優先/);
+    assert.match(text,/【決まり】\n気楽に。/);
+    assert.doesNotMatch(text,/旧版|個人情報|偽の指定|先答え|別の会話/);
+  }
+  assert.doesNotMatch(JSON.stringify((await get()).body),/気楽に|試したこと/);
+});
+
+test('no hidden history or stale style if readme is empty or fails',async()=>{
+  const {post,calls,messages} = fake({readRoom:()=>{throw Error('private');}});
+  assert.equal((await post(request())).status,503);
+  assert.equal(calls.length+messages.length,0);
+  const plain = fake();
+  await plain.post(request());
+  await tick();
+  assert.doesNotMatch(buildPrompt(plain.calls[0]),/【決まり】|【本人が選んだ補足】|undefined/);
 });
 
 test('three independent responses, no duplicate or reply loop, status reads are free',async()=>{
@@ -111,7 +161,8 @@ test('real child processes receive only the prompt on stdin, use distinct output
   await fs.writeFile(mock,`
     const fs = require('node:fs'), a=process.argv.slice(2);
     const topic=fs.readFileSync(0,'utf8');
-    if (!topic.includes('テスト & $()') || a.some(s=>s.includes('テスト'))) process.exit(2);
+    if (!topic.endsWith('テスト & $()') || !topic.includes('【決まり】自然に') || !topic.includes('試行済み') ||
+        a.some(s=>/テスト|試行済み|自然に/.test(s))) process.exit(2);
     if (a.includes('exec') && a.includes('read-only') && a.includes('--ephemeral')) {
       fs.writeFileSync('reply.txt','codex'); console.log('ignore diagnostics');
     } else if (a.includes('-p') && a.includes('--strict-mcp-config') && a[a.indexOf('--tools')+1]==='') {
@@ -121,15 +172,16 @@ test('real child processes receive only the prompt on stdin, use distinct output
     } else process.exit(3);
   `);
   for(const name of ['codex','claude','muse']) {
-    assert.equal(await answer(name,[process.execPath,mock],'テスト & $()'),name);
+    assert.equal(await answer(name,[process.execPath,mock],{topic:'テスト & $()',context:'試行済み',rules:'【決まり】自然に'}),name);
   }
   let cwd;
-  await assert.rejects(answer('claude',['fake'],'test',async (cmd,args,opts)=>{
+  await assert.rejects(answer('claude',['fake'],request(),async (cmd,args,opts)=>{
     cwd=opts.cwd;assert.equal(opts.shell,false);
     return JSON.stringify({type:'result',is_error:true,result:'private'});
   }),/failed/);
   await assert.rejects(fs.stat(cwd),{code:'ENOENT'});
-  await assert.rejects(answer('muse',['fake'],'test',async()=>''),/empty/);
+  await assert.rejects(answer('muse',['fake'],request(),async()=>''),/empty/);
+  assert.equal(await answer('muse',['fake'],request(),async()=>'🌸'.repeat(901)),'🌸'.repeat(900)+'…（以下省略）');
 });
 
 test('viewer routes requests through the real handler and posts the responses to the chosen room', async t=>{
@@ -148,7 +200,7 @@ test('viewer routes requests through the real handler and posts the responses to
       if (name.endsWith(path.join('features','messaging','index.js'))) return {MessagingAPI:class {
         sendMessage(m){posted.push(m);return {messageId:randomUUID()};}
       }};
-      if (name==='./favorites.js') return {...require('../favorites'),Favorites:class {}};
+      if (name==='./favorites.js') return {...require('../favorites'),Favorites:class {room(){return {messages:[]};}}};
       if (name.endsWith(path.join('summon','service.js'))) return {createSummon:opts=>createSummon({
         ...opts,tools:{codex:['c'],claude:['a'],muse:['m']},ask:async n=>n+' answer'
       })};
@@ -174,20 +226,30 @@ test('UI only dispatches from the explicit submit action, holds room and blocks 
   const html = await fs.readFile(path.resolve(__dirname,'..','index.html'),'utf8');
   new vm.Script(html.split('<script>')[1].split('</script>')[0]);
   const logic = html.split('// ---- AI3社召集 ----')[1].split('// ---- ★の操作 ----')[0];
-  const element = ()=>({style:{},value:'',disabled:false,append(){},showModal(){this.open=true;},close(){this.open=false;}});
+  const element = ()=>({style:{},value:'',disabled:false,append(){},focus(){},replaceChildren(...items){this.options=items;},
+    add(item){this.options.push(item);},showModal(){this.open=true;},close(){this.open=false;}});
   const nodes = Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(m=>[m[1],element()]));
   const requests = [], errors = [];
   let resolve;
   const submitted = new Promise(done=>{resolve=done;});
   const available = {codex:true,claude:true,muse:false};
   const ctx = {features:{summon:true},current:'lounge',listMode:false,focus:null,crypto:{randomUUID},document:{createElement:element},
-    $:id=>nodes[id],setTimeout(){},clearTimeout(){},api:async()=>({available,busy:false,retryIn:0}),
+    me:'yaoroz',isSystem:m=>m.agentName==='system',Option:class {constructor(label,value){this.value=value;}},
+    view:{room:'lounge',messages:[{agentName:'yaoroz',message:'私の一言'},{agentName:'other',message:'別人'},
+      {agentName:'yaoroz',message:'過去の召集',metadata:{summonId:'old'}}]},
+    $:id=>nodes[id],setTimeout(){},clearTimeout(){},api:async()=>({available,busy:false,retryIn:0,rules:'【決まり】自然に'}),
     fetch:async (p,opts)=>{requests.push([p,JSON.parse(opts.body)]);return submitted;},
     loadRooms:async()=>{},loadMessages:async()=>{},fail:err=>errors.push(err)};
   vm.runInNewContext(logic,ctx);
   nodes.summonOpen.onclick();
   await tick();
   assert.match(nodes.summonTargets.textContent,/Muse 巡回待ち/);
+  assert.equal(nodes.summonRules.textContent,'【決まり】自然に');
+  assert.equal(nodes.summonContext.value,'');
+  assert.deepEqual(nodes.summonRecent.options.map(o=>o.value),['','私の一言']);
+  nodes.summonRecent.value='私の一言';
+  nodes.summonRecent.onchange();
+  assert.equal(nodes.summonContext.value,'私の一言');
   assert.equal(requests.length,0);
   nodes.summonTopic.value='議題';
   const submit = ()=>nodes.summonForm.onsubmit({preventDefault(){}});
@@ -197,8 +259,11 @@ test('UI only dispatches from the explicit submit action, holds room and blocks 
   assert.equal(requests[0][0],'/api/summon');
   assert.equal(requests[0][1].room,'lounge');
   assert.equal(requests[0][1].topic,'議題');
+  assert.equal(requests[0][1].context,'私の一言');
+  assert.equal(requests[0][1].rules,undefined);
   resolve({ok:true,json:async()=>({id:randomUUID(),states:{codex:'running',claude:'running',muse:'waiting'}})});
   await first;
   assert.deepEqual(errors,[]);
   assert.equal(nodes.summonDialog.open,false);
+  assert.equal(nodes.summonContext.value,'');
 });
