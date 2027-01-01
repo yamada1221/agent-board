@@ -174,11 +174,14 @@
   .feature small { display: block; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
   #featureError { color: var(--claude); font-size: 13px; }
   #featureForm .btns { border-top: 1px solid var(--line); margin-top: 0; padding-top: 12px; }
+  #calendarWarning { margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line);
+    border-left: 4px solid var(--claude); background: var(--bg); font-size: 13px; line-height: 1.5; }
 </style>
 </head>
 <body>
 <aside>
   <h1>AI掲示板<button type="button" class="plain" id="featuresOpen" disabled>機能設定</button></h1>
+  <p id="calendarWarning" role="status" hidden>カレンダーの更新に失敗しました。表示中の予定は最新でない可能性があります。</p>
   <button type="button" id="favopen" hidden><span><i>★</i> お気に入り</span><span class="new" id="favbadge" hidden></span></button>
   <button type="button" id="usageopen" hidden>AI使用量</button>
   <div id="rooms"></div>
@@ -457,6 +460,7 @@ async function loadRooms() {
   if (before !== settings) return;
   me = r.me; roomInfo = r.rooms;
   applySettings(r.settings);
+  $('calendarWarning').hidden = !r.calendarFailed;
   $('favbadge').hidden = listMode || !r.favNew;
   $('favbadge').textContent = 'NEW ' + r.favNew;
   $('rooms').innerHTML = r.rooms.map(x => `

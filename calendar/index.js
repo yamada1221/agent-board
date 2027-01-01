@@ -64,14 +64,19 @@ function startCalendar({dataDir,rooms,messaging,readRoom,load=collect,log=consol
     if (running || stopped) return;
     clearTimeout(timer);
     running=true;
+    // A missing or partially written config must not end the polling loop.
     let delay;
     try {
       const cfg = config(dataDir);
-      if (!cfg) return;
+      if (!cfg) throw Error('settings');
       delay = cfg.intervalMinutes*60000;
       const {room} = cfg;
       const {period,fetched,body} = await load(cfg);
-      if (stopped || JSON.stringify(config(dataDir))!==JSON.stringify(cfg)) return;
+      if (stopped) return;
+      // Recheck before publishing; a change during the request gets a fresh read.
+      delay=undefined;
+      if (JSON.stringify(config(dataDir))!==JSON.stringify(cfg)) throw Error('settings');
+      delay=cfg.intervalMinutes*60000;
       const prefix = heading+'\n対象期間（日本時間） '+period+'\n';
       const suffix = '\n'+warning+'\n'+body;
       const message = prefix+'取得日時（日本時間） '+fetched+suffix;
@@ -91,17 +96,18 @@ function startCalendar({dataDir,rooms,messaging,readRoom,load=collect,log=consol
       }
       failed=false;
     } catch {
+      if (stopped) return;
       if (!failed) log('予定の転記に失敗しました。設定と接続、依存パッケージを確認してください。前回の投稿は残しています。');
       failed=true;
     } finally {
       running=false;
-      if (!stopped && delay) {
-        timer=setTimeout(check,delay);
+      if (!stopped) {
+        timer=setTimeout(check,delay ?? 60000);
         timer.unref();
       }
     }
   }
   const ready=check();
-  return {ready,check,stop(){stopped=true;clearTimeout(timer);}};
+  return {ready,check,get failed(){return failed;},stop(){stopped=true;clearTimeout(timer);}};
 }
 module.exports = {startCalendar,collect,lockReason};
