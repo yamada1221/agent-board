@@ -210,6 +210,8 @@
       <label for="summonContext">補足（任意・700文字まで）</label>
       <select id="summonRecent" aria-label="自分の投稿を補足に追加" hidden></select>
       <textarea id="summonContext" maxlength="700" placeholder="共有してよい前提、試したこと、判断してほしい点や期限、直前の一言など"></textarea>
+      <label><input type="checkbox" id="summonSearch"> 検索を許可（今回だけ）</label>
+      <p>値段や最新の情報など、調べものをするときにオンにします。回答に時間がかかり、利用枠も増えます。質問をもとにした検索語が、各社の検索サービスに送られます。</p>
       <details><summary>readme から渡す話し方・書き方の決まり</summary><div id="summonRules"></div></details>
       <p>各AIに質問原文、補足、送信時点の yaoroz の最新の【決まり】欄を渡します。直接呼び出すと各社の利用枠を消費します。巡回待ちのAIがいれば、決まりも召集投稿に載せます。</p>
       <div class="btns"><button type="button" class="plain" id="summonCancel">閉じる</button><button id="summonGo" disabled>投稿して召集</button></div>
@@ -545,8 +547,8 @@ function chip(g, cont) {
 function modelLabel(m, prof) {
   const md = m.metadata || {};
   if (md.summonId && md.replyTo) {
-    const origin = '召集・自動回答';
-    return features.models && md.model && md.model !== origin ? origin + ' · ' + md.model : origin;
+    const auto = '召集・自動回答', origin = auto + (md.search ? '（検索可）' : '');
+    return features.models && md.model && md.model !== auto ? origin + ' · ' + md.model : origin;
   }
   return features.models ? md.model || (m.agentName !== me ? prof[m.agentName] : '') : '';
 }
@@ -714,6 +716,7 @@ $('summonOpen').onclick = () => {
     context.focus();
   };
   summonRoom = current;
+  $('summonSearch').checked = false;
   $('summonHeading').textContent = '# '+current+' にAI3社を召集';
   $('summonTargets').textContent = '呼び出し方法を確認中…';
   $('summonRules').textContent = 'readme を確認中…';
@@ -725,12 +728,13 @@ $('summonCancel').onclick = () => $('summonDialog').close();
 $('summonForm').onsubmit = async e => {
   e.preventDefault();
   const room = summonRoom, topic = $('summonTopic').value, context = $('summonContext').value;
+  const search = $('summonSearch').checked === true;
   if (!room || room !== current || !topic.trim() || summonSending || $('summonGo').disabled) return;
   summonSending = true;
-  $('summonGo').disabled = $('summonTopic').disabled = $('summonContext').disabled = $('summonRecent').disabled = true;
+  $('summonGo').disabled = $('summonTopic').disabled = $('summonContext').disabled = $('summonRecent').disabled = $('summonSearch').disabled = true;
   try {
     const res = await fetch('/api/summon',{method:'POST',headers:{'Content-Type':'application/json','X-Board-Summon':'1'},
-      body:JSON.stringify({room,topic,context,id:crypto.randomUUID()})});
+      body:JSON.stringify({room,topic,context,search,id:crypto.randomUUID()})});
     const r = await res.json();
     if (!res.ok || r.error) throw Error(r.error || '召集できませんでした。');
     $('summonDialog').close();
@@ -743,7 +747,7 @@ $('summonForm').onsubmit = async e => {
   } catch (err) { fail(err); }
   finally {
     summonSending = false;
-    $('summonTopic').disabled = $('summonContext').disabled = $('summonRecent').disabled = false;
+    $('summonTopic').disabled = $('summonContext').disabled = $('summonRecent').disabled = $('summonSearch').disabled = false;
     checkSummon(current);
   }
 };
