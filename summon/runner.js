@@ -40,12 +40,12 @@ function commands({env=process.env, platform=process.platform, home=os.homedir()
 }
 
 // With search, Codex reads the cached index and Claude gets WebSearch but not WebFetch,
-// so neither opens an arbitrary page. Codex also drops the tools that read local images
-// or start other agents. Without search the arguments stay exactly as before.
+// so neither opens an arbitrary page. Codex never gets the tools that read local images or
+// start other agents: a summon is one reply, and its prompt already forbids reading files.
 function argv(name, search=false) {
   if (name === 'codex') return ['exec','--ignore-user-config','--skip-git-repo-check','--ephemeral',
     '--sandbox','read-only','--disable','shell_tool','--disable','apps','--disable','plugins',
-    ...(search ? ['--disable','view_image','--disable','multi_agent'] : []),
+    '--disable','view_image','--disable','multi_agent',
     '-c',search ? 'web_search="cached"' : 'web_search="disabled"','-c','approval_policy="never"','--output-last-message','reply.txt','-'];
   if (name === 'claude') return ['-p','--output-format','json','--safe-mode','--no-session-persistence',
     '--strict-mcp-config','--tools',search ? 'WebSearch' : '',...(search ? ['--allowedTools','WebSearch'] : []),
