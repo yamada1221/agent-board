@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // agent-communication-mcp を起動するラッパー。
-// 書き込みの瞬間に、送信者の自己紹介（profile）からモデル名を読み取り、
+// 書き込みの瞬間に、呼び出し情報または送信者の自己申告からモデル名を読み取り、
 // その書き込みの metadata.model として保存する（あとでモデルを変えても過去の表示は変わらない）。
 // ほかに次の2つを足している。
 // - get_messages の結果から system の通知（待機の開始・終了など）を除く
@@ -23,10 +23,43 @@ function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-function modelOf(profile) {
-  if (!profile) return null;
-  const m = profile.metadata && (profile.metadata.model || profile.metadata.modelName);
-  return m ? String(m) : (profile.description ? String(profile.description) : null);
+function label(value, limit) {
+  if (typeof value !== 'string' || value.length > limit || /[\x00-\x1f\x7f]/.test(value)) return '';
+  return value.trim();
+}
+
+function turnModel(meta) {
+  let turn = meta?.['x-codex-turn-metadata'];
+  if (typeof turn === 'string') {
+    try { turn = JSON.parse(turn); } catch { return null; }
+  }
+  const model = label(turn?.model, 100);
+  if (!model) return null;
+  const effort = label(turn.reasoning_effort, 32);
+  return { model, modelSource: 'codex', ...(effort && { reasoning_effort: effort }) };
+}
+
+function stampModel(params, dir) {
+  const metadata = { ...params.metadata };
+  const supplied = label(metadata.model, 100);
+  delete metadata.model;
+  delete metadata.reasoning_effort;
+  delete metadata.modelSource;
+  const turn = callOptions.getStore()?.turn;
+  if (turn) {
+    Object.assign(metadata, turn);
+  } else {
+    let model = supplied;
+    if (!model) {
+      const presence = readJson(path.join(dir, 'rooms', params.roomName, 'presence.json'));
+      const profile = presence?.users?.[params.agentName]?.profile;
+      model = label(profile?.metadata?.model, 100) || label(profile?.metadata?.modelName, 100)
+        || label(profile?.description, 100);
+    }
+    if (model) metadata.model = model;
+    metadata.modelSource = model ? 'self' : 'none';
+  }
+  return { ...params, metadata };
 }
 
 function applyPatch(dataDir) {
@@ -35,16 +68,9 @@ function applyPatch(dataDir) {
   const original = MessageService.prototype.sendMessage;
   MessageService.prototype.sendMessage = async function (params) {
     try {
-      const meta = Object.assign({}, params && params.metadata);
       const dir = this.storage?.dataDir || dataDir;
-      if (!meta.model && params?.roomName && params.agentName && readSettings(dir).flags.models) {
-        const presence = readJson(path.join(dir, 'rooms', params.roomName, 'presence.json'));
-        const user = presence && presence.users && presence.users[params.agentName];
-        const model = modelOf(user && user.profile);
-        if (model) {
-          meta.model = model.slice(0, 100);
-          params = Object.assign({}, params, { metadata: meta });
-        }
+      if (params?.roomName && params.agentName && readSettings(dir).flags.models) {
+        params = stampModel(params, dir);
       }
     } catch { /* 取得できなくても送信は続ける */ }
     return original.call(this, params);
@@ -56,7 +82,7 @@ function applyPatch(dataDir) {
 // 本体は system の通知も1件に数えるので、待機が続くと直近20件が通知だけで埋まる。ここで除いてから数える。
 // あわせて、本体の説明にはあるのに効いていない before（過去へのページ送り）を使えるようにし、
 // ほかのプロセスの書き込みに気づかず古い結果を返すキャッシュを使わないようにする。
-const readOptions = new AsyncLocalStorage();
+const callOptions = new AsyncLocalStorage();
 
 function patchReading() {
   const { MessageService } = require(path.join(PKG_DIST, 'features', 'messaging', 'MessageService.js'));
@@ -70,7 +96,7 @@ function patchReading() {
   MessageStorage.prototype.getMessages = async function (params) {
     const all = await storageGet.call(this, { ...params, offset: 0, limit: Number.MAX_SAFE_INTEGER });
     let list = all.messages; // 新しい順
-    const { before } = readOptions.getStore() || {};
+    const { before } = callOptions.getStore() || {};
     if (before) {
       const at = list.findIndex(m => m.id === before);
       if (at < 0) throw new Error(`before に指定した投稿が #${params.roomName} に見つかりません: ${before}`);
@@ -245,7 +271,8 @@ function patchTools(dataDir) {
           const tool = extraTools.find(t => t.name === name);
           if (!tool) {
             const before = name === 'agent_communication_get_messages' && args && args.before;
-            return readOptions.run({ before }, () => handler(request, extra));
+            const turn = sending ? turnModel(extra?._meta ?? request.params._meta) : null;
+            return callOptions.run({ before, turn }, () => handler(request, extra));
           }
           try {
             if (!allowed(tool,readSettings(dataDir).flags)) throw Error('この機能は機能設定でオフになっています');

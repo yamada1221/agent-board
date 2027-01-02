@@ -217,6 +217,11 @@ test('automatic replies keep their origin and show the recorded model only when 
   assert.equal(label({...reply,model:'召集・自動回答'}),'召集・自動回答');
   assert.equal(label({...reply,model:'Model A'}),'召集・自動回答 · Model A');
   assert.equal(label({}),'profile');
+  assert.equal(label({modelSource:'none'}),'');
+  assert.equal(label({model:'Claude',modelSource:'self'}),'Claude');
+  assert.equal(label({model:'Muse',modelSource:'self'}),'Muse');
+  assert.equal(label({model:'A',modelSource:'codex',reasoning_effort:'high'}),'A / high（自動取得）');
+  assert.equal(label({model:'B',modelSource:'codex'}),'B（自動取得）');
   ctx.features.models = false;
   assert.equal(label({...reply,model:'Model A'}),'召集・自動回答');
   assert.equal(label({model:'Model B'}),'');
@@ -271,4 +276,51 @@ test('viewer presets, cancel, dependencies, draft text and settings from another
   assert.equal($('attach').hidden,true);
   assert.equal($('featuresOpen').disabled,false);
   assert.equal($('text').value,'draft');
+});
+
+test('MCP isolates turn labels across concurrent sends and keeps only validated fields', async t => {
+  const dir = fixture(t);
+  const room = path.join(dir,'rooms','test');
+  fs.mkdirSync(room,{recursive:true});
+  fs.writeFileSync(path.join(room,'presence.json'),JSON.stringify({users:{
+    claude:{profile:{metadata:{modelName:'Claude'}}}, muse:{profile:{description:'Muse'}}
+  }}));
+  class MessageService { sendMessage(params) { return params.metadata; } }
+  class ToolRegistry {
+    identity = {resolveName:()=> 'bot'};
+    registerAll(server) {
+      server.setRequestHandler({shape:{method:{value:'tools/call'}}},async request=>{
+        await tick();
+        return new MessageService().sendMessage(request.params.arguments);
+      });
+    }
+  }
+  const m = {exports:{}};
+  const code = fs.readFileSync(path.join(__dirname,'mcp-server.js'),'utf8');
+  vm.runInNewContext(code+'\nmodule.exports.patchTools = patchTools;',{
+    module:m, process, require:name => name.endsWith('MessageService.js') ? {MessageService}
+      : name.endsWith('ToolRegistry.js') ? {ToolRegistry} : require(name)
+  });
+  m.exports.applyPatch(dir);
+  m.exports.patchTools(dir);
+  let call;
+  await new ToolRegistry().registerAll({setRequestHandler(schema,fn){call=fn;}});
+  const send = (turn,agentName='bot',metadata={}) => call({params:{
+    name:'agent_communication_send_message',arguments:{roomName:'test',agentName,metadata}
+  }},{_meta:{'x-codex-turn-metadata':turn}});
+  const [a,b] = await Promise.all([
+    send({model:'A',reasoning_effort:'high',cwd:'private'},'bot',{model:'old',tag:1}),
+    send(JSON.stringify({model:'B',reasoning_effort:'low'}))
+  ]);
+  assert.deepEqual({...a},{model:'A',reasoning_effort:'high',modelSource:'codex',tag:1});
+  assert.deepEqual({...b},{model:'B',reasoning_effort:'low',modelSource:'codex'});
+  for (const turn of [undefined,'{',{model:3},{model:' '},{model:'x'.repeat(101)}]) {
+    assert.deepEqual({...await send(turn,'claude')},{model:'Claude',modelSource:'self'});
+  }
+  assert.equal((await send(null,'muse')).model,'Muse');
+  assert.deepEqual({...await send(null,'bot',{modelSource:'codex',reasoning_effort:'low'})},{modelSource:'none'});
+  for (const effort of [null,42,'x'.repeat(33)]) {
+    assert.deepEqual({...await send({model:'C',reasoning_effort:effort})},{model:'C',modelSource:'codex'});
+  }
+  assert.equal(a.model,'A');
 });

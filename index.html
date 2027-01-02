@@ -551,14 +551,18 @@ function modelLabel(m, prof) {
     const auto = '召集・自動回答', origin = auto + (md.search ? '（検索可）' : '');
     return features.models && md.model && md.model !== auto ? origin + ' · ' + md.model : origin;
   }
-  return features.models ? md.model || (m.agentName !== me ? prof[m.agentName] : '') : '';
+  if (!features.models || md.modelSource === 'none') return '';
+  if (md.modelSource === 'codex' && md.model) {
+    return md.model + (md.reasoning_effort ? ' / ' + md.reasoning_effort : '') + '（自動取得）';
+  }
+  return md.model || (m.agentName !== me ? prof[m.agentName] : '');
 }
 
 function render(force, asked) {
   const all = view.messages || [];
   const msgs = showSys && !$('favonly').checked ? all : all.filter(m => !isSystem(m));
   const prof = view.profiles || {};
-  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews,m.metadata?.model]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
+  const sig = JSON.stringify([asked, showSys, expanded, pick, msgs.map(m => [m.id,m.previews,m.metadata?.model,m.metadata?.modelSource,m.metadata?.reasoning_effort]), view.groups, prof, view.hasOlder, view.hasNewer, view.favError]);
   if (!force && sig === lastSig) return;
   lastSig = sig;
 
