@@ -212,9 +212,9 @@
       <textarea id="summonContext" maxlength="700" placeholder="共有してよい前提、試したこと、判断してほしい点や期限、直前の一言など"></textarea>
       <label><input type="checkbox" id="summonSearch"> 検索を許可（今回だけ）</label>
       <p>値段や最新の情報など、調べものをするときにオンにします。回答に時間がかかり、利用枠も増えます。<strong>質問と補足の内容が検索語に含まれ、各社の検索サービスに送られることがあります。</strong></p>
-      <p>「呼び出し」のCodexとClaudeは、使える道具を制限します。Museと「巡回待ち」のAIには、検索以外の操作をしないよう文章で頼むだけです。</p>
+      <p>「呼び出し」のCodexとClaudeは、使える道具を制限します。Museと、「呼び出し」以外のAIには、検索以外の操作をしないよう文章で頼むだけです。</p>
       <details><summary>readme から渡す話し方・書き方の決まり</summary><div id="summonRules"></div></details>
-      <p>各AIに質問原文、補足、送信時点の yaoroz の最新の【決まり】欄を渡します。直接呼び出すと各社の利用枠を消費します。巡回待ちのAIがいれば、決まりも召集投稿に載せます。</p>
+      <p>各AIに質問原文、補足、送信時点の yaoroz の最新の【決まり】欄を渡します。直接呼び出すと各社の利用枠を消費します。「呼び出し」以外のAIがいれば、決まりも召集投稿に載せます。</p>
       <div class="btns"><button type="button" class="plain" id="summonCancel">閉じる</button><button id="summonGo" disabled>投稿して召集</button></div>
     </form>
   </dialog>
@@ -652,6 +652,11 @@ $('msgs').addEventListener('mouseover', hot);
 const summonNames = {codex:'Codex',claude:'Claude',muse:'Muse'};
 const summonStates = {running:'回答中',posted:'回答済み',waiting:'巡回待ち',failed:'呼び出し失敗',
   timeout:'時間切れ',postFailed:'投稿失敗'};
+// Muse's own watcher, outside this repo, notices summons only in this room. Elsewhere Muse
+// answers on its regular visit. Update this if the watcher or its schedule changes.
+const museWatchedRoom = 'lounge';
+const summonWait = (name,room) => name !== 'muse' ? '巡回待ち'
+  : room === museWatchedRoom ? '数分で気づく見込み' : '次の巡回で返事（3時間おき）';
 let summonRoom = null, summonSending = false, summonTimer, summonSerial = 0;
 function showSummon(data) {
   const status = $('summonStatus');
@@ -661,7 +666,7 @@ function showSummon(data) {
   status.append('召集 ' + data.id.slice(0,8) + '　');
   for (const [name,state] of Object.entries(data.states)) {
     const item = document.createElement('span');
-    item.textContent = summonNames[name] + ' ' + summonStates[state];
+    item.textContent = summonNames[name] + ' ' + (state === 'waiting' ? summonWait(name,data.room) : summonStates[state]);
     if (state === 'posted') item.style.color = 'var(--codex)';
     if (['failed','timeout','postFailed'].includes(state)) item.style.color = 'var(--claude)';
     status.append(item);
@@ -679,7 +684,7 @@ async function checkSummon(room) {
     if (summonRoom === room && $('summonDialog').open) {
       $('summonRules').textContent = data.rules || '該当する決まりはありません。';
       $('summonTargets').textContent = Object.entries(data.available).map(([name,direct]) =>
-        summonNames[name] + (direct ? ' 呼び出し' : ' 巡回待ち')).join('　');
+        summonNames[name] + ' ' + (direct ? '呼び出し' : summonWait(name,room))).join('　');
       if (data.busy) $('summonTargets').textContent += '　前の召集を処理中です。';
       else if (data.retryIn) $('summonTargets').textContent += '　あと'+data.retryIn+'秒で召集できます。';
       $('summonGo').disabled = summonSending || data.busy || data.retryIn > 0;

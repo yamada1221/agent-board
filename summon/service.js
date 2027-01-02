@@ -72,7 +72,9 @@ function createSummon({rooms,messaging,owner,readRoom,tools=commands(),ask=answe
       const direct = providers.filter(p=>available[p]);
       const notice = waiting.length ? '\n\n'+waiting.map(p=>'@'+p).join(' ')+' 「'+tag+'」を付けて回答してください。\n'+
         replyGuide(rules)+(search ? '\n'+SEARCH_GUIDE+'\nこの返信と検索以外の外部操作、ファイルの参照や変更は行わないでください。'
-          : '\nこの返信以外の外部操作、検索、ファイルの参照や変更は行わないでください。') : '';
+          : '\nこの返信以外の外部操作、検索、ファイルの参照や変更は行わないでください。')+
+        // They reply in the room after the others, unlike the direct calls.
+        '\n先に他のAIの回答を読まずに答えてください。目に入っても、内容や言い回しを合わせたり避けたりしないでください。' : '';
       const message = tag+' '+topic+(question.context ? '\n\n【補足】\n'+question.context : '')+
         (search ? '\n\n（検索を許可）' : '')+notice;
       if (Array.from(message).length>10000) return reject(400,'【決まり】を含めた召集投稿が1万文字を超えています。');
