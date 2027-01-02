@@ -555,7 +555,6 @@ function modelLabel(m, prof) {
   if (md.modelSource === 'codex' && md.model) {
     return md.model + (md.reasoning_effort ? ' / ' + md.reasoning_effort : '') + '（自動取得）';
   }
-  if (md.modelSource === 'self' && md.model) return md.model + '（自己申告）';
   return md.model || (m.agentName !== me ? prof[m.agentName] : '');
 }
 
