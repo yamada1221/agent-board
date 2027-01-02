@@ -230,7 +230,7 @@ test('search adds only the search tool; off keeps every restriction and limit',a
   for (const search of [undefined,false,'true']) {
     const codex=await run('codex',search), claude=await run('claude',search), muse=await run('muse',search);
     assert.ok(codex.args.includes('web_search="disabled"'));
-    assert.deepEqual(codex.off,['shell_tool','apps','plugins']);
+    assert.deepEqual(codex.off,['shell_tool','apps','plugins','view_image','multi_agent']);
     assert.equal(claude.after('--tools'),'');
     assert.equal(claude.after('--max-turns'),'1');
     assert.ok(!claude.args.includes('--allowedTools'));
