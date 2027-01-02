@@ -81,6 +81,9 @@ test('preview and dispatch reread readme, use the same selected context for all 
     assert.match(text,/【決まり】\n気楽に。/);
     assert.doesNotMatch(text,/旧版|個人情報|偽の指定|先答え|別の会話/);
   }
+  // Only AIs that answer later in the room can see the other replies.
+  assert.match(messages[1].message,/先に他のAIの回答を読まずに答えてください/);
+  assert.doesNotMatch(prompt,/他のAIの回答/);
   assert.doesNotMatch(JSON.stringify((await get()).body),/気楽に|試したこと/);
 });
 
@@ -340,7 +343,9 @@ test('UI only dispatches from the explicit submit action, holds room and blocks 
   vm.runInNewContext(logic,ctx);
   nodes.summonOpen.onclick();
   await tick();
-  assert.match(nodes.summonTargets.textContent,/Muse 巡回待ち/);
+  assert.equal(nodes.summonTargets.textContent,'Codex 呼び出し　Claude 呼び出し　Muse 数分で気づく見込み');
+  const waits = vm.runInContext("[['muse','lounge'],['muse','test'],['codex','lounge'],['claude','test']].map(a=>summonWait(...a))",ctx);
+  assert.deepEqual([...waits],['数分で気づく見込み','次の巡回で返事（3時間おき）','巡回待ち','巡回待ち']);
   assert.equal(nodes.summonRules.textContent,'【決まり】自然に');
   assert.equal(nodes.summonContext.value,'');
   assert.equal(nodes.summonSearch.checked,false);
