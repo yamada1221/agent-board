@@ -218,7 +218,8 @@ test('automatic replies keep their origin and show the recorded model only when 
   assert.equal(label({...reply,model:'Model A'}),'召集・自動回答 · Model A');
   assert.equal(label({}),'profile');
   assert.equal(label({modelSource:'none'}),'');
-  assert.equal(label({model:'Claude',modelSource:'self'}),'Claude（自己申告）');
+  assert.equal(label({model:'Claude',modelSource:'self'}),'Claude');
+  assert.equal(label({model:'Muse',modelSource:'self'}),'Muse');
   assert.equal(label({model:'A',modelSource:'codex',reasoning_effort:'high'}),'A / high（自動取得）');
   assert.equal(label({model:'B',modelSource:'codex'}),'B（自動取得）');
   ctx.features.models = false;
